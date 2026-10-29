@@ -12,7 +12,7 @@ LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/Apache-2.0;md5=89aea4e17d99a7ca
 SRC_URI = "git://github.com/PionixPublic/display-app.git;branch=development;protocol=https \
            file://display-app.service \
           "
-SRCREV = "1d745d5e3ff4379da1938cfc75475b932e55d905"
+SRCREV = "38f8207346f68631161d3f3d9896d18fa581d80e"
 
 inherit flutter-app
 inherit features_check
