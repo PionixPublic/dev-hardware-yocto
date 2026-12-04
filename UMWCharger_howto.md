@@ -1,69 +1,100 @@
-# Cheat sheet for Yocto based UMWC
+# uMWCharger cheat sheet
+
+Login over ssh as `root`. Build and general update instructions are in [README.md](README.md).
 
 ## Log files
 
-Log files should be stored in the following folder:
+EVerest session logs are written to `/var/everest-logs`. lighttpd serves this folder over HTTP
+on port 80 of the charger.
+
+System logs: `journalctl -u everest`, `-u display-app`, `-u cloud-connector`, `-u rauc-commit`.
+
+## EVerest service and configs
+
+EVerest runs as `everest.service`, the same unit as on the Belaybox. The uMWCharger specifics
+are in `/usr/lib/systemd/system/everest.service.d/10-umwcharger.conf`
+(`systemctl cat everest.service`). `everest-control.service`, the upstream pionix-control name,
+is an alias of `everest.service`.
+
+The active config is `EVEREST_CONFIG` in `/etc/everest/everest_environment.env`. pionix-control
+writes it. Custom configs go into `/etc/everest/custom_configs`.
+
+`/etc` and `/var` are overlays on a separate partition, so changes there survive updates and
+apply to both slots.
+
+## Run a development build of EVerest
+
+The image has EVerest under `/usr`. The services start the installation that
+`/etc/everest/selected-everest` points to (default `../../usr`). To try a cross-compiled
+build, install it to `/var/everest` and switch the link:
 
 ```
-/var/everest-logs
+# host
+DESTDIR=dist ninja install/strip && rsync -av dist/var/everest root@<charger>:/var
+
+# charger
+ln -sfn /var/everest /etc/everest/selected-everest
+systemctl restart everest
 ```
 
-This folder is also available via HTTP.
+Point the link back to `../../usr` to return to the image's EVerest.
 
-## Custom config files
+## Update the charger
 
-Custom config files should be stored here:
-
-```
-/etc/everest/custom_configs
-```
-
-## Select the EVerest installation
-
-The image contains a default EVerest installation under /usr. This is used by default. During development you may want to use
-a different (e.g. cross compiled development version).
-There is a symlink that is used in the systemd services that points to the EVerest installation that should be used:
+Normally the Pionix Cloud updates an enrolled charger (edition `com.pionix.umwcharger`). By hand:
 
 ```
-/etc/everest/selected-everest
-```
-
-By default it points to ``/usr``. You can change it to ``/var/everest`` and restart ``everest.service`` to use the development version.
-
-## Cross compile
-
-similar to belaybox, use this to install:
-
-```
-DESTDIR=dist ninja install/strip && rsync -av dist/var/everest root@10.10.10.14:/var
-```
-
-## Updating yocto
-
-You can update with e.g.:
-
-```
-rauc install http://10.9.9.5:8000/umwc-bundle-raspberrypi4.raucb
-```
-
-Once the update is installed, reboot with tryboot:
-
-```
+rauc install http://<host>:8000/umwcharger-bundle-raspberrypi4.raucb
 tryboot
 ```
 
-After the new boot, if everything looks good, do the following (we dont have the System module running which normally does that):
+`rauc-commit.service` makes the new slot permanent only after `everest.service` reported
+"EVerest up and running" and `display-app.service` is up, and both stayed up (max. 5 minutes).
+Otherwise the next reboot falls back to the previous slot. Check with:
 
 ```
-check_system_health.sh
-rauc status mark-good
+journalctl -u rauc-commit -b
+rauc status
 ```
 
-Then it is permanent and will not fall back to the previous version on next boot.
+## Upgrade an older charger (kirkstone or early scarthgap)
 
-## Update MCU
+Chargers from before the current image cannot be updated from the Pionix Cloud. They have no
+cloud-connector, or one that is not enrolled, and their RAUC compatible is `Belaybox`, not
+`uMWCharger`. The upgrade is a one-time manual install. After it, the charger receives cloud
+updates like any other.
 
-Similar to belaybox: Always ensure no EVerest is running that uses the MCU!
+1. Get the current `umwcharger-bundle-raspberrypi4.raucb`.
+2. Check the charger. Note which slot is booted, and that both are healthy if possible:
+   ```
+   rauc status
+   cat /etc/everest/everest_environment.env   # active config, re-check it afterwards
+   ```
+   On kirkstone, do **not** run the old `check_system_health.sh` by hand: it runs `dosfsck` on
+   `/boot`.
+3. Copy the bundle over and install it. `--ignore-compatible` is needed because of the
+   `Belaybox` → `uMWCharger` switch:
+   ```
+   scp umwcharger-bundle-raspberrypi4.raucb root@<charger>:/var/tmp/   # on the large overlay partition
+   ssh root@<charger>
+   rauc install --ignore-compatible /var/tmp/umwcharger-bundle-raspberrypi4.raucb
+   rm /var/tmp/umwcharger-bundle-raspberrypi4.raucb
+   tryboot
+   ```
+   The bundle replaces the old RAUC backend during the install, so the new kernel lands in the
+   right boot partition. The kirkstone EVerest may reboot into the new slot by itself right
+   after the install.
+4. After the reboot, log in as `root` with the current image's password and wait for
+   `rauc-commit` to mark the slot good (see above). `rauc status` must now show
+   `Compatible: uMWCharger`. The old slot stays as the fallback until the next update.
+5. Enroll the charger with a one-time code from the Pionix Cloud, via the enrollment dialog on
+   the display or `cloud-connector est enroll --otp-code <CODE>`.
+6. Until its first cloud OTA, the charger reports its version but no edition to the cloud.
+   That is expected after a manual install.
+
+## Update the MCU firmware
+
+Stop everything that uses the MCU first:
 
 ```
 systemctl stop everest
