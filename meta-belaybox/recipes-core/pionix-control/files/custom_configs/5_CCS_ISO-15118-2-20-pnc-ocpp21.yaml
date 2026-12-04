@@ -247,3 +247,12 @@ active_modules:
       error_history:
         - implementation_id: error_history
           module_id: error_history
+  evse_manager_api:
+    config_module:
+      cfg_communication_check_to_s: 0
+      cfg_heartbeat_interval_ms: 40000
+    module: evse_manager_consumer_API
+    connections:
+      evse_manager:
+        - module_id: connector_1
+          implementation_id: evse
