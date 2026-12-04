@@ -14,6 +14,8 @@ You can build the following images:
 	$ bitbake belaybox-bundle
 	$ bitbake umwcharger-image
 	$ bitbake umwcharger-bundle
-	$ bitbake umwcar-image
-	$ bitbake umwcar-bundle
+	$ bitbake yakalo-image
+	$ bitbake yakalo-bundle
+
+Build one target per bitbake call (they share boot.tar.xz in the deploy dir).
 
