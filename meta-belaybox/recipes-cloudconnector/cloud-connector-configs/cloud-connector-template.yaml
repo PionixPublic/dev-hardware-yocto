@@ -1,4 +1,4 @@
-$schema: 'https://cloud.pionix.com/api/pluginRegistry/cloudconnector/merged-schema?ccRef=cr.pionix.com%2Fpionixpublic%2Fcloud-connector%3Astable-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-everest-2026_02%3Astable-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-est%3Astable-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-remote-ssh%3Astable-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-mqtt-bridge%3Astable-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-systemd%3Astable-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-rauc-updater%3Astable-static'
+$schema: 'https://cloud.pionix.com/api/pluginRegistry/cloudconnector/merged-schema?ccRef=cr.pionix.com%2Fpionixpublic%2Fcloud-connector%3Av0.5.3-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-everest-2026_02%3Av0.5.3-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-est%3Av0.5.3-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-remote-ssh%3Av0.5.3-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-mqtt-bridge%3Av0.5.3-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-systemd%3Av0.5.3-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-rauc-updater%3Av0.5.3-static'
 schema_version: 1
 config_revision: "1.0.0"
 device:
@@ -6,7 +6,7 @@ device:
     cloud_connector:
       name: "cloud-connector"
       directory: "/opt/cloud-connector"
-    tag: "stable-static"
+    tag: "v0.5.3-static"
     persistence:
       type: "systemd"
       service_name: "cloud-connector"
