@@ -1,5 +1,3 @@
-settings:
-  mqtt_everest_prefix: setup_everest
 active_modules:
   persistent_store:
     config_module:

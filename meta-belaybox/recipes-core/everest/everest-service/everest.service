@@ -4,6 +4,7 @@
 #
 # The config is /etc/everest/everest.yaml unless a drop-in overrides
 # EVEREST_CONFIG (uMWCharger: pionix-control's everest_environment.env).
+# EVEREST_SETTINGS_ARGS takes e.g. "--settings <file>" from a drop-in.
 # /etc/everest/selected-everest points to /usr, change it to e.g. /var/everest to
 # run a development build.
 [Unit]
@@ -21,7 +22,8 @@ User=root
 LimitCORE=infinity
 WorkingDirectory=/usr/bin
 Environment=EVEREST_CONFIG=/etc/everest/everest.yaml
-ExecStart=/etc/everest/selected-everest/bin/manager --config ${EVEREST_CONFIG}
+Environment=EVEREST_SETTINGS_ARGS=
+ExecStart=/etc/everest/selected-everest/bin/manager --config ${EVEREST_CONFIG} $EVEREST_SETTINGS_ARGS
 
 [Install]
 WantedBy=multi-user.target

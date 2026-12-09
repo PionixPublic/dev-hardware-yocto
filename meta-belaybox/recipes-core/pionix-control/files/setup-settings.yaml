@@ -1,0 +1,3 @@
+# EVerest manager settings for setup.yaml, passed with --settings by
+# everest-setup.service
+mqtt_everest_prefix: setup_everest
