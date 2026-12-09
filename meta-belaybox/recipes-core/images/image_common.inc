@@ -32,7 +32,6 @@ COMMON_PACKAGES = " \
         sqlite3 \
         everest-core \
         everest-common \
-        chargebridge \
         mosquitto \
         fontconfig \
         ttf-roboto \

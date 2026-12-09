@@ -77,7 +77,8 @@ PV = "${@everest_core_pv(d)}"
 # hardware targets, target specifics as everest.service.d drop-ins), so
 # everest-core's copy is dropped. chargebridge.service and the everest.service.d
 # drop-in (After=chargebridge.service) stay in the chargebridge package, which
-# upstream enables through SYSTEMD_SERVICE:chargebridge.
+# upstream enables through SYSTEMD_SERVICE:chargebridge. Only the Yakalo image
+# installs chargebridge.
 SYSTEMD_SERVICE:${PN} = ""
 
 do_install:append() {
@@ -85,6 +86,19 @@ do_install:append() {
     install -m 0755 ${UNPACKDIR}/tryboot ${D}${sbindir}/
 
     rm -f ${D}${systemd_system_unitdir}/everest.service
+
+    # The images ship their own configs (everest-belaybox, pionix-control),
+    # drop upstream's SIL, example and bringup configs and example settings.
+    # user-config/ stays, the manager persists runtime config changes there.
+    rm -f ${D}${sysconfdir}/everest/config-*.yaml \
+          ${D}${sysconfdir}/everest/settings-*.yaml \
+          ${D}${sysconfdir}/everest/slac_amp_map_example.yaml \
+          ${D}${sysconfdir}/everest/cli_config_*.json \
+          ${D}${sysconfdir}/everest/run_tmux_helper.sh
+    rm -rf ${D}${sysconfdir}/everest/bringup
+    if [ -d ${D}${sysconfdir}/everest/nodered ]; then
+        rmdir --ignore-fail-on-non-empty ${D}${sysconfdir}/everest/nodered
+    fi
 }
 
 FILES:${PN} += "${sbindir}/tryboot"
