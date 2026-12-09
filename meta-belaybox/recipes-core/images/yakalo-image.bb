@@ -4,6 +4,7 @@ SUMMARY = "EVerest image for PIONIX BelayBox development kit"
 
 CORE_IMAGE_EXTRA_INSTALL += "\
         everest-belaybox \
+        chargebridge \
         chromium-kiosk \
         motd-belaybox \
         docker-moby \
