@@ -11,6 +11,7 @@ CORE_IMAGE_EXTRA_INSTALL += "\
         python3-dbus \
         python3-python-dotenv \
         pionix-control \
+        everest-core-umwc-fwupdate \
         motd-umwcharger \
         radvd \
 "

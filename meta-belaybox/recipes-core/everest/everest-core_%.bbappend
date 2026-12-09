@@ -102,3 +102,10 @@ do_install:append() {
 }
 
 FILES:${PN} += "${sbindir}/tryboot"
+
+# MCU flashers are board specific, each image installs only its own
+PACKAGES =+ "${PN}-yeti-fwupdate ${PN}-umwc-fwupdate"
+FILES:${PN}-yeti-fwupdate = "${bindir}/yeti_fwupdate"
+FILES:${PN}-umwc-fwupdate = "${bindir}/umwc_fwupdate"
+INSANE_SKIP:${PN}-yeti-fwupdate = "already-stripped useless-rpaths arch file-rdeps"
+INSANE_SKIP:${PN}-umwc-fwupdate = "already-stripped useless-rpaths arch file-rdeps"
