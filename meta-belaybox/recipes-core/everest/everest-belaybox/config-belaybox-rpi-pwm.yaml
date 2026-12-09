@@ -1,6 +1,3 @@
-settings:
-  telemetry_enabled: true
-  mqtt_broker_socket_path: /tmp/mosquitto.socket
 active_modules:
   api:
     connections:

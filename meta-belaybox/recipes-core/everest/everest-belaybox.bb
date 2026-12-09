@@ -11,6 +11,7 @@ SRC_URI = "file://config-belaybox-rpi-pwm.yaml \
            file://config-belaybox-pnc.yaml \
            file://ocpp16-pnc-config.json \
            file://everest-rpi.service \
+           file://settings.yaml \
            "
 PV = "0.1"
 
@@ -24,6 +25,7 @@ do_install() {
     install -m 0644 ${UNPACKDIR}/config-belaybox-rpi-iso.yaml ${D}${sysconfdir}/everest/
     install -m 0644 ${UNPACKDIR}/config-belaybox-pnc.yaml ${D}${sysconfdir}/everest/
     install -m 0644 ${UNPACKDIR}/ocpp16-pnc-config.json ${D}${sysconfdir}/everest/
+    install -m 0644 ${UNPACKDIR}/settings.yaml ${D}${sysconfdir}/everest/
     ln -s ${sysconfdir}/everest/config-belaybox-pwm.yaml ${D}${sysconfdir}/everest/everest.yaml
     ln -s ${sysconfdir}/everest/config-belaybox-rpi-pwm.yaml ${D}${sysconfdir}/everest/everest-rpi.yaml
 }

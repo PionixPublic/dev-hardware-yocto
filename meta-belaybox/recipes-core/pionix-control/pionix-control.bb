@@ -8,6 +8,7 @@ SRC_URI = "git://git@github.com/PionixPublic/pionix-control.git;branch=main;prot
            file://everest_configs.yaml \
            file://custom_configs \
            file://setup.yaml \
+           file://setup-settings.yaml \
            file://everest-setup.service \
            "
 
@@ -65,6 +66,7 @@ do_install:append() {
     install -m 0644 ${UNPACKDIR}/everest_configs.yaml ${D}${sysconfdir}/everest
     install -m 0644 ${UNPACKDIR}/custom_configs/* ${D}${sysconfdir}/everest/custom_configs/
     install -m 0644 ${UNPACKDIR}/setup.yaml ${D}${sysconfdir}/everest
+    install -m 0644 ${UNPACKDIR}/setup-settings.yaml ${D}${sysconfdir}/everest
 }
 
 FILES:${PN} += "${systemd_system_unitdir}/pionix-control.service \
