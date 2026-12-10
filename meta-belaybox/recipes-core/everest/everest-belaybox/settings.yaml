@@ -1,0 +1,4 @@
+# EVerest manager settings for the Belaybox configs, passed with --settings
+# (everest.service via 10-belaybox.conf, everest-rpi.service)
+telemetry_enabled: true
+mqtt_broker_socket_path: /tmp/mosquitto.socket
