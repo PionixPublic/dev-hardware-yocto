@@ -16,8 +16,16 @@ camera_auto_detect=0
 # Automatically load overlays for detected DSI displays
 display_auto_detect=1
 
-# Enable DRM VC4 V3D driver
+# Enable DRM VC4 V3D driver. An overlay loaded under [pi4] would also hit the
+# CM4, so pick the driver by exact board type.
+[board-type=0x11]
+# Raspberry Pi 4B (legacy setups): firmware KMS. Full KMS gives no picture
+# when the panel is on micro-HDMI 1.
+dtoverlay=vc4-fkms-v3d
+[board-type=0x14]
+# CM4: full KMS
 dtoverlay=vc4-kms-v3d
+[all]
 max_framebuffers=2
 
 # Disable compensation for displays with overscan

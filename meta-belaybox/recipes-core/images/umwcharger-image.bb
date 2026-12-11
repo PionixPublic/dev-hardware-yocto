@@ -20,4 +20,6 @@ CORE_IMAGE_EXTRA_INSTALL += "\
 IMAGE_HOSTNAME = "umwcharger"
 
 CC_DEVICE_MODEL ?= "uMWCharger"
+# pionix-control's configs (N_*.yaml), not config-*.yaml in /etc/everest
+CC_EVEREST_CONFIG_DIR ?= "${sysconfdir}/everest/custom_configs"
 RAUC_COMPATIBLE ?= "${UMWCHARGER_RAUC_COMPATIBLE}"
