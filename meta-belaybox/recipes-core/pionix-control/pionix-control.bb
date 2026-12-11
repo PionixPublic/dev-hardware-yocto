@@ -67,9 +67,16 @@ do_install:append() {
     install -m 0644 ${UNPACKDIR}/custom_configs/* ${D}${sysconfdir}/everest/custom_configs/
     install -m 0644 ${UNPACKDIR}/setup.yaml ${D}${sysconfdir}/everest
     install -m 0644 ${UNPACKDIR}/setup-settings.yaml ${D}${sysconfdir}/everest
+
+    # the cloud-connector EVerest plugin edits configs here (CC_EVEREST_CONFIG_DIR
+    # of umwcharger-image) and only offers editing if it can write the directory
+    install -d ${D}${nonarch_libdir}/tmpfiles.d
+    echo "z ${sysconfdir}/everest/custom_configs 0775 root cloud-connector -" \
+        > ${D}${nonarch_libdir}/tmpfiles.d/pionix-control-cloud-connector.conf
 }
 
 FILES:${PN} += "${systemd_system_unitdir}/pionix-control.service \
                 ${systemd_system_unitdir}/everest-setup.service \
                 ${sysconfdir}/everest/* \
+                ${nonarch_libdir}/tmpfiles.d/pionix-control-cloud-connector.conf \
                "

@@ -160,12 +160,16 @@ ROOTFS_POSTPROCESS_COMMAND += "set_image_hostname; "
 # RAUC_COMPATIBLE must match RAUC_BUNDLE_COMPATIBLE of the image's bundle, both
 # come from <PRODUCT>_RAUC_COMPATIBLE in conf/layer.conf.
 CC_DEVICE_MODEL ??= "BelayBox"
+# Directory the cloud lists/edits EVerest configs in. When it is the directory of
+# config_symlink (/etc/everest), the plugin only offers files named config-*.yaml.
+CC_EVEREST_CONFIG_DIR ??= "${sysconfdir}/everest"
 CC_CONFIG_FILE = "/opt/cloud-connector/cloud-connector.yaml"
 RAUC_COMPATIBLE ??= "${BELAYBOX_RAUC_COMPATIBLE}"
 RAUC_SYSTEM_CONF = "${nonarch_libdir}/rauc/system.conf"
 
 fill_image_placeholders() {
-    sed -i -e 's|@CC_DEVICE_MODEL@|${CC_DEVICE_MODEL}|g' ${IMAGE_ROOTFS}${CC_CONFIG_FILE}
+    sed -i -e 's|@CC_DEVICE_MODEL@|${CC_DEVICE_MODEL}|g' \
+           -e 's|@CC_EVEREST_CONFIG_DIR@|${CC_EVEREST_CONFIG_DIR}|g' ${IMAGE_ROOTFS}${CC_CONFIG_FILE}
     sed -i -e 's|@RAUC_COMPATIBLE@|${RAUC_COMPATIBLE}|g' ${IMAGE_ROOTFS}${RAUC_SYSTEM_CONF}
     for f in ${CC_CONFIG_FILE} ${RAUC_SYSTEM_CONF}; do
         if grep -n '@[A-Z_]*@' ${IMAGE_ROOTFS}$f; then

@@ -59,7 +59,7 @@ cloud_connector:
           name: "cc-plugin-everest-2026_02"
         config:
           everest:
-            config_dir: "/etc/everest"
+            config_dir: "@CC_EVEREST_CONFIG_DIR@"
             config_symlink: "/etc/everest/everest.yaml"
             include_rfid_token_value: false
             mqtt:
