@@ -114,10 +114,14 @@ jobs:
         echo "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
         chmod 600 ~/.ssh/id_ed25519
 
-        # Check if github.com is already in known_hosts, if not, add it
-        if ! grep -q "^github.com " ~/.ssh/known_hosts; then
-          ssh-keyscan github.com >> ~/.ssh/known_hosts
-        fi
+        # Pin the GitHub host key for SSH over port 443.
+        cat > ~/.ssh/config <<'EOF'
+        Host github.com
+          HostName ssh.github.com
+          Port 443
+          StrictHostKeyChecking yes
+        EOF
+        echo '[ssh.github.com]:443 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > ~/.ssh/known_hosts
 
     # The runner image provides the Yocto dependencies and en_US.UTF-8.
     - name: Download the Pionix CLI
@@ -224,7 +228,7 @@ jobs:
     - name: Build Output Tree
       if: always()
       run: |
-        tree -a build/tmp/deploy
+        if [ -d build/tmp/deploy ]; then tree -a build/tmp/deploy; fi
 
     - name: Check available storage
       if: always()
