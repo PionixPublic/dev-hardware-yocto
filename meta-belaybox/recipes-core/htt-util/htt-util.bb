@@ -1,7 +1,7 @@
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=ff75ee274f4c77abeee3db089083fec7"
 
-SRC_URI = "git://github.com/MatrixOrbital/HTT-Utility.git;branch=master;protocol=ssh \
+SRC_URI = "git://github.com/MatrixOrbital/HTT-Utility.git;branch=master;protocol=https \
            file://0001-Fix-install-stage.patch \
            "
 
