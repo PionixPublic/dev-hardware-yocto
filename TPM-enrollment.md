@@ -25,8 +25,14 @@ updating those pins, check the plugin schemas and the ARM64 manifests together.
    so keep process inspection and command tracing out of test logs.
 4. Check `charger-cloud status`, `cloud-connector enrollment status --format json`,
    and the online charger in the chosen cloud. Check the client key type is
-   TPM in `/run/charger-cloud/connector.yaml`. Verify renewal and reboot retain
-   the same charger ID. Verify an invalid OTP, missing TPM or untrusted EK
+   TPM in `/run/charger-cloud/connector.yaml`. Record the charger ID, CN and
+   active LDevID serial in the cloud. Run
+   `cloud-connector enrollment re-enroll --format json` without another OTP.
+   The cloud returns the same valid certificate for same-key retries within
+   five minutes of issuance. Repeat after five minutes and check that the
+   serial changes while the charger ID and CN stay the same. Restart the
+   service and check that the same charger reconnects. Also test a full reboot
+   on a disposable image. Verify an invalid OTP, missing TPM or untrusted EK
    fails without sending the code to EST.
 5. Repeat with **Software-backed OTP** using a new code. Check
    `cloud-connector enrollment status --format json` reports SoftwareDevice.
