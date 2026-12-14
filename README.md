@@ -122,7 +122,7 @@ that, so the first switch to a new compatible always has to be installed by hand
 
 ```
 cd build
-source ../source/poky/oe-init-build-env .
+source ../source/openembedded-core/oe-init-build-env .
 bitbake umwcharger-bundle
 ```
 

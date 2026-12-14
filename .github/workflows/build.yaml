@@ -128,7 +128,7 @@ jobs:
         (github.event_name == 'push') ||
         (github.event_name == 'pull_request')
       run: |
-        . ${{ env.SOURCEROOT }}/poky/oe-init-build-env
+        . ${{ env.SOURCEROOT }}/openembedded-core/oe-init-build-env
         bitbake belaybox-bundle
 
     - name: Pionix Cloud Publish Belaybox Bundle
@@ -152,7 +152,7 @@ jobs:
           github.event.inputs.select-specific-buildtargets == '')) ||
         (github.event_name == 'push')
       run: |
-        . ${{ env.SOURCEROOT }}/poky/oe-init-build-env
+        . ${{ env.SOURCEROOT }}/openembedded-core/oe-init-build-env
         bitbake belaybox-image
         echo "Testing the image integrity and showing the SHA256 sum of build/tmp/deploy/images/raspberrypi4/belaybox-image-raspberrypi4.wic.bz2"
         bunzip2 -t tmp/deploy/images/raspberrypi4/belaybox-image-raspberrypi4.wic.bz2
@@ -167,7 +167,7 @@ jobs:
           github.event.inputs.select-specific-buildtargets == '')) ||
         (github.event_name == 'push')
       run: |
-        . ${{ env.SOURCEROOT }}/poky/oe-init-build-env
+        . ${{ env.SOURCEROOT }}/openembedded-core/oe-init-build-env
         bitbake belaybox-image -c populate_sdk
 
     - name: Build umwcharger-bundle
@@ -180,7 +180,7 @@ jobs:
         (github.event_name == 'push') ||
         (github.event_name == 'pull_request')
       run: |
-        . ${{ env.SOURCEROOT }}/poky/oe-init-build-env
+        . ${{ env.SOURCEROOT }}/openembedded-core/oe-init-build-env
         bitbake umwcharger-bundle
 
     - name: Pionix Cloud Publish Umwcharger Bundle
@@ -204,7 +204,7 @@ jobs:
           github.event.inputs.select-specific-buildtargets == '')) ||
         (github.event_name == 'push')
       run: |
-        . ${{ env.SOURCEROOT }}/poky/oe-init-build-env
+        . ${{ env.SOURCEROOT }}/openembedded-core/oe-init-build-env
         bitbake umwcharger-image
         echo "Testing the image integrity and showing the SHA256 sum of build/tmp/deploy/images/raspberrypi4/umwcharger-image-raspberrypi4.wic.bz2"
         bunzip2 -t tmp/deploy/images/raspberrypi4/umwcharger-image-raspberrypi4.wic.bz2
