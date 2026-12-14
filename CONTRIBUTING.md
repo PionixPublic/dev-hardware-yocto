@@ -214,7 +214,7 @@ Type:
 - bundle
   
 Hardware variant:
-- raspberrypi4
+- raspberrypi4-64
 - raspberrypi5
   
 Yocto version name:
