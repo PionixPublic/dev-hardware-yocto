@@ -1,0 +1,296 @@
+Subject: [PATCH] Select cloud and TPM or EST before entering the charger OTP
+
+Upstream-Status: Inappropriate [uses the Yocto charger-cloud helper]
+
+diff --git a/lib/screens/cloud_config_provider.dart b/lib/screens/cloud_config_provider.dart
+index ec0b432..a301968 100644
+--- a/lib/screens/cloud_config_provider.dart
++++ b/lib/screens/cloud_config_provider.dart
+@@ -335,6 +335,7 @@ class _SimpleConfigProviderState extends State<SimpleConfigProvider> {
+   double additionalScrollDownLenght = height * 6;
+ 
+   String? otp;
++  final profile = CloudConnector.profile;
+ 
+   ///The PID of the cloud-connector / systemctl process.
+   ///null => no process is running at the moment
+@@ -355,6 +356,7 @@ class _SimpleConfigProviderState extends State<SimpleConfigProvider> {
+   }
+ 
+   void attemptSetOtp(String value) {
++    otp = null;
+     if (value.length != 8) return;
+     otp = "${value.substring(0, 4)}-${value.substring(4, 8)}";
+   }
+@@ -413,7 +415,11 @@ class _SimpleConfigProviderState extends State<SimpleConfigProvider> {
+     try {
+       proc = restart
+           ? await Process.start("systemctl", CloudConnector.restartArgs)
+-          : await Process.start(cloudConnectorPath, CloudConnector.enrollArgs(otp!));
++          : await Process.start(CloudConnector.profiles, ["enroll", profile]);
++      if (!restart) {
++        proc.stdin.writeln(otp!);
++        await proc.stdin.close();
++      }
+     } catch (e) {
+       setState(() {
+         assembleStringEntry("Failed to start cloud-connector: $e", true);
+@@ -456,7 +462,7 @@ class _SimpleConfigProviderState extends State<SimpleConfigProvider> {
+     if (response.success) {
+       assembleStringEntry(restart ? "Cloud connection restarted" : "Charger enrolled successfully", false);
+     } else {
+-      debugPrint("cloud-connector failed: ${response.error}\n${await stderr}");
++      await stderr;
+       assembleStringEntry(response.error, true);
+     }
+     setState(() {
+@@ -534,7 +540,7 @@ class _SimpleConfigProviderState extends State<SimpleConfigProvider> {
+                   child: Expanded(
+                     child: Center(
+                       child: Text(
+-                        "Open cloud.pionix.com, generate a new OTP and enter it here:",
++                        "Enter a Charger OTP for $profile",
+                       ),
+                     ),
+                   ),
+diff --git a/lib/screens/cloud_info_screen.dart b/lib/screens/cloud_info_screen.dart
+index d8e6029..6a678af 100644
+--- a/lib/screens/cloud_info_screen.dart
++++ b/lib/screens/cloud_info_screen.dart
+@@ -130,6 +130,14 @@ Future<void> goToOtpEnrollment(
+   BuildContext context, {
+   Future<CloudConnectorState> Function()? readState,
+ }) async {
++  if (readState == null) {
++    final selected = await showDialog<bool>(
++      context: context,
++      barrierDismissible: false,
++      builder: (_) => const CloudProfileDialog(),
++    );
++    if (!context.mounted || selected != true) return;
++  }
+   final query = readState ?? CloudConnector.state;
+   const route = AppRoutes.simpleCloudConfigScreen;
+   var state = await query();
+@@ -358,3 +366,95 @@ class _CloudConnectorNotReadyDialogState extends State<CloudConnectorNotReadyDia
+     );
+   }
+ }
++
++
++class CloudProfileDialog extends StatefulWidget {
++  const CloudProfileDialog({super.key});
++
++  @override
++  State<CloudProfileDialog> createState() => _CloudProfileDialogState();
++}
++
++class _CloudProfileDialogState extends State<CloudProfileDialog> {
++  late final String current;
++  final clouds = <String, String>{'production': 'Production', 'staging': 'Staging', 'sc-main': 'sc-main'};
++  late String cloud;
++  late String method;
++  bool busy = false;
++  String? error;
++
++  @override
++  void initState() {
++    super.initState();
++    try {
++      current = CloudConnector.profile;
++    } catch (_) {
++      current = 'production-tpm';
++    }
++    final review = CloudConnector.reviewCloud;
++    if (review != null) clouds[review] = review;
++    cloud = current.substring(0, current.lastIndexOf('-'));
++    clouds.putIfAbsent(cloud, () => cloud);
++    method = current.split('-').last;
++  }
++
++  Future<void> select() async {
++    setState(() {
++      busy = true;
++      error = null;
++    });
++    try {
++      await CloudConnector.switchProfile('$cloud-$method');
++      if (mounted) Navigator.pop(context, true);
++    } catch (_) {
++      if (!mounted) return;
++      setState(() {
++        busy = false;
++        error = 'Switch failed. Check the connector and TPM.';
++      });
++    }
++  }
++
++  @override
++  Widget build(BuildContext context) => PopScope(
++    canPop: !busy,
++    child: AlertDialog(
++      title: const Text('Cloud connection'),
++      content: SingleChildScrollView(
++        child: Column(mainAxisSize: MainAxisSize.min, children: [
++          DropdownButton<String>(
++            value: cloud,
++            isExpanded: true,
++            items: [
++              for (final item in clouds.entries)
++                DropdownMenuItem(value: item.key,
++                    child: Text(item.value, overflow: TextOverflow.ellipsis)),
++            ],
++            onChanged: busy ? null : (v) => setState(() => cloud = v!),
++          ),
++          DropdownButton<String>(
++            value: method,
++            isExpanded: true,
++            items: const [
++              DropdownMenuItem(value: 'tpm', child: Text('TPM-backed OTP')),
++              DropdownMenuItem(value: 'software', child: Text('Software-backed OTP')),
++              DropdownMenuItem(value: 'est', child: Text('Legacy EST')),
++            ],
++            onChanged: busy ? null : (v) => setState(() => method = v!),
++          ),
++          if (method == 'software') const Text('The private key is stored on disk.'),
++          if (busy) const LinearProgressIndicator(),
++          if (error != null) Text(error!),
++          if ('$cloud-$method' != current)
++            const Text('Switching disconnects the current cloud.'),
++        ]),
++      ),
++      actions: [
++        TextButton(onPressed: busy ? null : () => Navigator.pop(context, false),
++                   child: const Text('Cancel')),
++        ElevatedButton(onPressed: busy ? null : select,
++          child: Text('$cloud-$method' == current ? 'Continue' : 'Switch')),
++      ],
++    ),
++  );
++}
+diff --git a/lib/utils/cloud_connector.dart b/lib/utils/cloud_connector.dart
+index 2b5063b..01060bf 100644
+--- a/lib/utils/cloud_connector.dart
++++ b/lib/utils/cloud_connector.dart
+@@ -65,11 +65,11 @@ class CloudConnectorResponse {
+     );
+   }
+ 
+-  /// Only meaningful for the response of `est status`.
++  /// Only meaningful for the response of the enrollment status command.
+   bool get enrolled => success && data["enrolled"] == true;
+ 
+-  /// cloud-connector allows only a few plugin calls (like `est status` or
+-  /// `est enroll`) per minute and caller, and refuses the rest.
++  /// cloud-connector allows only a few plugin calls (like the enrollment status command or
++  /// enrollment) per minute and caller, and refuses the rest.
+   bool get rateLimited => !success && error.startsWith("rate limit exceeded");
+ 
+   /// Parses the output of `cloud-connector ping --format json`, which has no
+@@ -85,8 +85,29 @@ class CloudConnectorResponse {
+ }
+ 
+ class CloudConnector {
+-  static List<String> enrollArgs(String otp) =>
+-      ["est", "enroll", "--otp-code", otp, "--format", "json"];
++  static const profiles = "/usr/bin/charger-cloud";
++  static String get profile =>
++      File("/var/lib/charger-cloud/active").readAsStringSync().trim();
++  static String? get reviewCloud {
++    final file = File('/etc/charger-cloud-review');
++    if (!file.existsSync()) return null;
++    final value = file.readAsStringSync().trim();
++    return value.length <= 58 &&
++            RegExp(r'^sc-[a-z0-9][a-z0-9-]*-[a-f0-9]{6}$').hasMatch(value)
++        ? value
++        : null;
++  }
++
++  static String plugin(String name) =>
++      name.endsWith("-est") ? "est" : "enrollment";
++
++  static Future<void> switchProfile(String name) async {
++    final result = await Process.run(profiles, ["switch", name]);
++    if (result.exitCode != 0 || profile != name) {
++      throw StateError("Could not start the selected cloud profile");
++    }
++    _lastState = null;
++  }
+ 
+   static const List<String> restartArgs = ["restart", cloudConnectorService];
+ 
+@@ -102,11 +123,11 @@ class CloudConnector {
+   static const Duration pollInterval = Duration(seconds: 2);
+   static const Duration startupTimeout = Duration(seconds: 60);
+ 
+-  /// How often the footer asks `est status`. cloud-connector allows 5 plugin
++  /// How often the footer asks the enrollment status command. cloud-connector allows 5 plugin
+   /// calls per minute and caller, and the enrollment itself needs some of them.
+   static const Duration statusPollInterval = Duration(seconds: 30);
+ 
+-  /// Last state read from `est status`, reused while cloud-connector refuses
++  /// Last state read from the enrollment status command, reused while cloud-connector refuses
+   /// the call because of its rate limit.
+   static CloudConnectorState? _lastState;
+ 
+@@ -133,11 +154,11 @@ class CloudConnector {
+     }
+   }
+ 
+-  /// Checks that the service is active and the daemon answers `est status`.
++  /// Checks that the service is active and the daemon answers the enrollment status command.
+   static Future<CloudConnectorState> state() async {
+     if (!await isServiceActive()) return CloudConnectorState.notReady;
+     try {
+-      final result = await _run(cloudConnectorPath, ["est", "status", "--format", "json"]);
++      final result = await _run(cloudConnectorPath, [plugin(profile), "status", "--format", "json"]);
+       final response = CloudConnectorResponse.parse(
+           result.stdout as String, result.exitCode);
+       if (response.rateLimited) {
+@@ -156,7 +177,7 @@ class CloudConnector {
+     }
+   }
+ 
+-  /// Whether the daemon answers. Uses `ping`, which, unlike `est status`,
++  /// Whether the daemon answers. Uses `ping`, which, unlike the enrollment status command,
+   /// does not count against cloud-connector's rate limit, so it can be polled.
+   static Future<bool> isReady() async {
+     if (!await isServiceActive()) return false;
+diff --git a/test/charger_profile_test.dart b/test/charger_profile_test.dart
+new file mode 100644
+index 0000000..72c64fb
+--- /dev/null
++++ b/test/charger_profile_test.dart
+@@ -0,0 +1,32 @@
++import 'package:display_app/screens/cloud_info_screen.dart';
++import 'package:display_app/utils/cloud_connector.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++void main() {
++  test('plugin follows credential owner', () {
++    expect(CloudConnector.plugin('sc-main-tpm'), 'enrollment');
++    expect(CloudConnector.plugin('staging-software'), 'enrollment');
++    expect(CloudConnector.plugin('production-est'), 'est');
++  });
++  testWidgets('cloud and method selection on a charger display', (tester) async {
++    tester.view.physicalSize = const Size(800, 480);
++    tester.view.devicePixelRatio = 1;
++    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: CloudProfileDialog())));
++    await tester.tap(find.text('Production'));
++    await tester.pumpAndSettle();
++    await tester.tap(find.text('sc-main').last);
++    await tester.pumpAndSettle();
++    expect(find.text('Switch'), findsOneWidget);
++    await tester.tap(find.text('TPM-backed OTP'));
++    await tester.pumpAndSettle();
++    await tester.tap(find.text('Software-backed OTP').last);
++    await tester.pumpAndSettle();
++    expect(find.text('The private key is stored on disk.'), findsOneWidget);
++    await tester.tap(find.text('Software-backed OTP'));
++    await tester.pumpAndSettle();
++    await tester.tap(find.text('Legacy EST').last);
++    await tester.pumpAndSettle();
++    expect(find.text('Legacy EST'), findsOneWidget);
++  });
++}

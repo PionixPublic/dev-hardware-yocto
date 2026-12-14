@@ -88,7 +88,7 @@ updates like any other.
    `rauc-commit` to mark the slot good (see above). `rauc status` must now show
    `Compatible: uMWCharger`. The old slot stays as the fallback until the next update.
 5. Enroll the charger with a one-time code from the Pionix Cloud, via the enrollment dialog on
-   the display or `cloud-connector est enroll --otp-code <CODE>`.
+   the display. Choose the matching [cloud and enrollment method](TPM-enrollment.md).
 6. Until its first cloud OTA, the charger reports its version but no edition to the cloud.
    That is expected after a manual install.
 

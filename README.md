@@ -14,6 +14,8 @@ with RAUC A/B slots. Belaybox and uMWCharger also run the flutter display app.
 For working on a uMWCharger (logs, configs, updates, MCU firmware) see
 [UMWCharger_howto.md](UMWCharger_howto.md).
 
+See [TPM enrollment and cloud profile testing](TPM-enrollment.md) for the pre-release connector.
+
 ## 1. Clone
 
 ```
@@ -184,6 +186,6 @@ dialog of the display app or on the device:
 cloud-connector est enroll --otp-code <CODE>
 ```
 
-The device certificate is stored in `/var/lib/cloud-connector/certs`. A device that was only
+The production EST certificate is stored in `/var/lib/cloud-connector/certs`. Other profiles use `/var/lib/charger-cloud/<profile>/certs`. A device that was only
 updated by hand still reports the edition of its last cloud OTA (or none) until its first cloud
 OTA.

@@ -1,0 +1,83 @@
+# Charger OTP enrollment on connector main
+
+This is a pre-release integration. The image uses the scarthgap-next layer and
+pins the main-static indexes for connector 0d13d76 and its plugins. When
+updating those pins, check the plugin schemas and the ARM64 manifests together.
+
+## Test a new enrollment
+
+1. Build `umwcharger-bundle` with the layers from `./setup --sync` (or
+   `./setup --init` on a fresh checkout). Use a test device with a supported
+   TPM, trusted EK certificate, network connectivity and correct time. For a
+   board without a TPM, select **Software-backed OTP** explicitly. Its client
+   key is stored on disk and the cloud records the software trust tier.
+2. In the display's cloud settings choose **sc-main** and **TPM-backed OTP**.
+   For an isolated PR deployment, put its hostname label (for example
+   `sc-lab-123abc`, without the domain) in `/etc/charger-cloud-review` and
+   reopen settings to select it. Only Schöneberg review hostnames with a
+   six-digit hexadecimal suffix are accepted. Each review gets its own state.
+   Changing profiles stops the old connector and disconnects its remote SSH
+   sessions. Use the independent rig console for testing.
+3. In the same cloud, enable `pki-otp-charger-enrollment` for the test
+   company and generate a one-time code for device type Charger. Enter it
+   on the display. The helper uses `--otp-stdin` when the connector advertises
+   it. The pinned 0d13d76 CLI still takes the code in its process arguments,
+   so keep process inspection and command tracing out of test logs.
+4. Check `charger-cloud status`, `cloud-connector enrollment status --format json`,
+   and the online charger in the chosen cloud. Check the client key type is
+   TPM in `/run/charger-cloud/connector.yaml`. Verify renewal and reboot retain
+   the same charger ID. Verify an invalid OTP, missing TPM or untrusted EK
+   fails without sending the code to EST.
+5. Repeat with **Software-backed OTP** using a new code. Check
+   `cloud-connector enrollment status --format json` reports SoftwareDevice.
+   For comparison, use `charger-cloud switch staging-est` from the local console.
+   Check `cloud-connector est status --format json`, then switch back with
+   `charger-cloud switch sc-main-tpm`. Check the original enrollment returns.
+   Run the local profile tests with `python3 -B -m unittest discover tests`
+   (PyYAML required).
+
+Each environment (production, staging, sc-main) has separate TPM, software PKI
+and legacy EST profiles. Only one plugin runs at a time. Production EST continues to use
+`/var/lib/cloud-connector`. Other profiles use `/var/lib/charger-cloud/<profile>`.
+On first start an existing production client certificate selects EST, otherwise
+the default is production TPM. There is no automatic fallback after TPM failure.
+A successful switch checks local daemon configuration, not cloud reachability.
+The test selector permits explicit legacy access. It cannot enforce cloud policy.
+
+## Proposed in-place EST migration (not implemented)
+
+A normal TPM OTP enroll derives a new CN from the TPM public key. Do not use
+that flow for an in-place migration. Existing credentials and history will not
+automatically follow. A trusted factory IDevID can bootstrap separately without
+an OTP, but does not prove which EST row to inherit.
+
+Keep the existing ChargerId and O/OU/CN. Store the TPM key hash separately as
+the enrollment anchor. Relevant code in summiteer-cloud includes
+`ProductionEnrollmentService.IssueAndPersistAsync`, `EnrollmentIssuanceService`,
+`ReEnrollmentService`, EstServer and the EMQX charger authz plugin. Connector
+checks are in `common/src/enrollment/cloud/client.rs`.
+
+1. Require an authenticated owner-approved upgrade for this charger. Bind a
+   short-lived, single-use grant to tenant, ChargerId, existing certificate,
+   expected TPM identity, new public key, cloud and a fresh challenge. Verify
+   possession of the old key and the normal TPM proofs over the same transaction.
+   If no trusted hardware binding exists, require independent approval of the
+   device binding. A copied EST key and an arbitrary TPM must not suffice.
+2. Prepare a pending LDevID using the stored subject and attested key. Refuse
+   collisions, cross-tenant subjects and stale grants. The connector must check
+   the exact authorized subject and CSR key during migration and subsequent
+   renewals. Keep normal key-derived CN checks for all other enrollments.
+3. Confirm possession of the pending credential through a restricted endpoint.
+   Commit the enrollment, consume the grant and set a durable TPM-only floor in
+   one transaction. Keep a recoverable pending state for interrupted transfers.
+   Apply the floor before granting normal MQTT access. Invalidate old sessions
+   and caches. Reject legacy reconnects before MQTT session takeover.
+4. Enforce the floor for EST issuance and renewal, software PKI enrollment,
+   recovery, alternate company/subject claims and broker authentication. Check
+   issuer and active credential binding, not just subject. Refuse stale policy.
+   Preserve the restriction across firmware rollback and device reset. Require
+   audited owner recovery to bind replacement hardware at equal or higher trust.
+
+Test a copied old key, replay, competing grants, wrong company, wrong EK, lost
+commit response, expired LDevID, broker restart, old firmware, and an already
+connected EST client. Confirm history, permissions and topic routing survive.

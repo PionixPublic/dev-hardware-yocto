@@ -1,0 +1,216 @@
+#!/usr/bin/python3
+"""Select a charger cloud and credential owner without moving private keys."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+import yaml
+
+TEMPLATE = Path('/opt/cloud-connector/cloud-connector.yaml')
+ACTIVE = Path('/var/lib/charger-cloud/active')
+RUN = Path('/run/charger-cloud')
+LEGACY = Path('/var/lib/cloud-connector')
+CONNECTOR = '/usr/bin/cloud-connector'
+# HTTPS host, MQTT endpoint, EST endpoint
+CLOUDS = {
+    'production': ('cloud.pionix.com', 'mqtt.cloud.pionix.com:8883', 'est.cloud.pionix.com:8443'),
+    'staging': ('cloud.staging.pionix.com', 'mqtt.cloud.staging.pionix.com:8883', 'est.cloud.staging.pionix.com:8443'),
+    'sc-main': ('sc-main.schoneberg.pionix.net', 'sc-main-mqtt.schoneberg.pionix.net:443', 'sc-main-est.schoneberg.pionix.net:443'),
+}
+REVIEW = Path('/etc/charger-cloud-review')
+
+
+def review_hosts(name):
+    if not re.fullmatch(r'sc-[a-z0-9][a-z0-9-]*-[a-f0-9]{6}', name) or len(name) > 58:
+        raise ValueError('Expected a review environment name, including sc- and six hex digits')
+    domain = '.schoneberg.pionix.net'
+    return name + domain, name + '-mqtt' + domain + ':443', name + '-est' + domain + ':443'
+
+
+# Keep an active review profile recoverable when its selector file changes.
+# Never reuse the previous review's state for another hostname.
+for source in (REVIEW, ACTIVE):
+    if source.is_file():
+        review = source.read_text().strip()
+        if source == ACTIVE:
+            review = review.rsplit('-', 1)[0]
+            if review in CLOUDS:
+                continue
+        try:
+            CLOUDS[review] = review_hosts(review)
+        except ValueError:
+            print('Invalid review environment ignored', file=sys.stderr)
+
+PROFILES = {f'{env}-{mode}': (env, mode) for env in CLOUDS for mode in ('tpm', 'software', 'est')}
+
+
+def atomic(path, text, gid=None):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile('w', dir=path.parent, delete=False) as out:
+        try:
+            if gid is not None:
+                os.fchown(out.fileno(), 0, gid)
+                os.fchmod(out.fileno(), 0o640)
+            out.write(text)
+            out.flush()
+            os.fsync(out.fileno())
+            os.replace(out.name, path)
+        finally:
+            Path(out.name).unlink(missing_ok=True)
+
+
+def selected():
+    if ACTIVE.exists():
+        name = ACTIVE.read_text().strip()
+        if name not in PROFILES:
+            raise ValueError('Invalid saved cloud profile')
+        return name
+    # Existing EST devices keep their connection on upgrade.
+    if (LEGACY / 'certs/client.crt').exists():
+        return 'production-est'
+    # Never infer a missing TPM from a transient initialization failure.
+    return 'production-tpm'
+
+
+def render(name):
+    env, mode = PROFILES[name]
+    host, mqtt, est = CLOUDS[env]
+    state = LEGACY if name == 'production-est' else ACTIVE.parent / name
+    config = yaml.safe_load(TEMPLATE.read_text())
+    cc = config['cloud_connector']
+    cc['database']['directory'] = str(state)
+    cloud = cc['mqtt']['cloud']
+    cloud['address'] = mqtt
+    creds = cloud['tls']['client_credentials']
+    creds['directory'] = str(state / 'certs')
+    libs = cc['plugins']['libraries']
+    plugins = {item['id']: item for item in libs}
+    if mode in ('est', 'software'):
+        creds['key'] = {'type': 'file', 'file': 'client.key'}
+    if mode == 'est':
+        plugins['est-enrollment']['config']['hostname'] = est
+        owner = 'est-enrollment'
+    else:
+        pki = plugins['pki-enrollment']['config']
+        pki['backend_url'] = 'https://' + host
+        if mode == 'software':
+            pki['trust_tier'] = 'software-device'
+            del pki['tpm_tcti']
+        owner = 'pki-enrollment'
+    plugins[owner]['enabled'] = True
+    libs.remove(plugins['est-enrollment' if mode != 'est' else 'pki-enrollment'])
+    plugins['remote-ssh']['config']['relay_identity_key'] = str(state / 'remote-ssh/relay_key')
+    return config, state
+
+
+def prepare():
+    name = selected()
+    config, state = render(name)
+    user = pwd.getpwnam('cloud-connector')
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chown(state, user.pw_uid, user.pw_gid, follow_symlinks=False)
+    schema = RUN / 'cloud-connector.schema.json'
+    if not schema.is_symlink():
+        schema.symlink_to(TEMPLATE.with_suffix('.schema.json'))
+    atomic(RUN / 'connector.yaml', yaml.safe_dump(config, sort_keys=False), user.pw_gid)
+    if not ACTIVE.exists():
+        atomic(ACTIVE, name)
+
+
+def control(action):
+    subprocess.run(['systemctl', action, 'cloud-connector.service'], check=True, timeout=100)
+
+
+def ready(name):
+    _, state = render(name)
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        try:
+            data = subprocess.check_output([CONNECTOR, 'status', '--format', 'json'], timeout=3)
+            status = json.loads(data)
+            cc = status['config']['cloud_connector']
+            env, mode = PROFILES[name]
+            expected_key = 'tpm' if mode == 'tpm' else 'file'
+            cloud = cc['mqtt']['cloud']
+            if (status['running'] and cc['database']['directory'] == str(state)
+                    and cloud['address'] == CLOUDS[env][1]
+                    and cloud['tls']['client_credentials']['key']['type'] == expected_key):
+                return
+        except (KeyError, TypeError, ValueError, subprocess.SubprocessError):
+            pass
+        time.sleep(0.5)
+    raise RuntimeError('Connector did not start with the requested profile')
+
+
+def switch(name):
+    if name not in PROFILES:
+        raise ValueError('Unknown cloud profile')
+    previous = selected()
+    if PROFILES[name][1] == 'tpm' and not Path('/dev/tpmrm0').exists():
+        raise RuntimeError('TPM unavailable')
+    if name == previous:
+        return
+    control('stop')
+    try:
+        atomic(ACTIVE, name)
+        control('start')
+        ready(name)
+    except Exception:
+        control('stop')
+        atomic(ACTIVE, previous)
+        control('start')
+        raise
+
+
+def enroll(name):
+    if name != selected():
+        raise ValueError('Cloud changed, reopen enrollment')
+    code = sys.stdin.readline(11).rstrip('\n')
+    if not re.fullmatch(r'[A-Za-z0-9]{4}-[A-Za-z0-9]{4}', code):
+        raise ValueError('Invalid OTP')
+    ready(name)
+    pki = PROFILES[name][1] != 'est'
+    command = [CONNECTOR, 'enrollment', 'enroll-otp'] if pki else [CONNECTOR, 'est', 'enroll']
+    # Older connector images only take the code in argv. Detect support before
+    # submitting a one-time code and never retry it with a different method.
+    help_text = subprocess.check_output([*command, '--help'], timeout=5)
+    pipe = b'--otp-stdin' in help_text
+    args = ['--otp-stdin'] if pipe else ['--otp' if pki else '--otp-code', code]
+    try:
+        result = subprocess.run([*command, *args, '--format', 'json'],
+                                input=(code + '\n').encode() if pipe else b'',
+                                stderr=subprocess.DEVNULL, timeout=125)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError('Enrollment timed out') from None
+    raise SystemExit(result.returncode)
+
+
+def main(args):
+    RUN.mkdir(exist_ok=True)
+    if args == ['prepare']:
+        # ExecStartPre runs while the switch holds the lock.
+        prepare()
+        return
+    with (RUN / 'lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if len(args) == 2 and args[0] == 'switch':
+            switch(args[1])
+        elif len(args) == 2 and args[0] == 'enroll':
+            enroll(args[1])
+        elif args != ['status']:
+            raise ValueError('Expected status, switch PROFILE or enroll PROFILE')
+        print(json.dumps({'active': selected(), 'profiles': list(PROFILES)}))
+
+
+if __name__ == '__main__':
+    try:
+        main(sys.argv[1:])
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        sys.exit(str(error))

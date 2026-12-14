@@ -1,0 +1,117 @@
+import importlib.machinery
+import importlib.util
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1] / 'meta-belaybox/recipes-cloudconnector'
+loader = importlib.machinery.SourceFileLoader('cloud', str(ROOT / 'cloudconnector/files/charger-cloud'))
+cloud = importlib.util.module_from_spec(importlib.util.spec_from_loader('cloud', loader))
+loader.exec_module(cloud)
+cloud.TEMPLATE = ROOT / 'cloud-connector-configs/cloud-connector-template.yaml'
+
+
+class Profiles(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        cloud.ACTIVE = Path(tmp.name) / 'profiles/active'
+        cloud.LEGACY = Path(tmp.name) / 'legacy'
+        cloud.RUN = Path(tmp.name) / 'run'
+
+    def test_review_name_is_scoped(self):
+        name = 'sc-lab-123def'
+        self.assertEqual(cloud.review_hosts(name), (
+            name + '.schoneberg.pionix.net',
+            name + '-mqtt.schoneberg.pionix.net:443',
+            name + '-est.schoneberg.pionix.net:443'))
+        for invalid in ('sc-main', 'sc-lab-abcdef.example.com', 'sc-lab-12345678', '../bad'):
+            with self.assertRaises(ValueError):
+                cloud.review_hosts(invalid)
+
+    def test_missing_tpm_never_switches_to_software(self):
+        cloud.atomic(cloud.ACTIVE, 'staging-est')
+        with patch.object(cloud, 'control') as service, patch.object(cloud, 'Path') as path:
+            path.return_value.exists.return_value = False
+            with self.assertRaises(RuntimeError):
+                cloud.switch('sc-main-tpm')
+            service.assert_not_called()
+        self.assertEqual(cloud.selected(), 'staging-est')
+
+    def test_isolation(self):
+        states = set()
+        for name, (env, mode) in cloud.PROFILES.items():
+            config, state = cloud.render(name)
+            self.assertNotIn(state, states)
+            states.add(state)
+            cc = config['cloud_connector']
+            self.assertEqual(cc['database']['directory'], str(state))
+            mqtt = cc['mqtt']['cloud']
+            host, broker, est = cloud.CLOUDS[env]
+            self.assertEqual(mqtt['address'], broker)
+            creds = mqtt['tls']['client_credentials']
+            self.assertEqual(creds['directory'], str(state / 'certs'))
+            libs = {p['id']: p['config'] for p in cc['plugins']['libraries'] if p['enabled']}
+            self.assertEqual(libs['remote-ssh']['relay_identity_key'], str(state / 'remote-ssh/relay_key'))
+            if mode != 'est':
+                self.assertNotIn('est-enrollment', libs)
+                pki = libs['pki-enrollment']
+                self.assertEqual(pki['backend_url'], 'https://' + host)
+                if mode == 'software':
+                    self.assertEqual(pki['trust_tier'], 'software-device')
+                    self.assertNotIn('tpm_tcti', pki)
+                    self.assertEqual(creds['key'], {'type': 'file', 'file': 'client.key'})
+                    continue
+                self.assertEqual(pki['trust_tier'], 'tpm-backed-device')
+                self.assertEqual(creds['key'], {'type': 'tpm', 'tcti': pki['tpm_tcti']})
+            else:
+                self.assertNotIn('pki-enrollment', libs)
+                self.assertEqual(libs['est-enrollment']['hostname'], est)
+                self.assertEqual(creds['key'], {'type': 'file', 'file': 'client.key'})
+
+    def test_upgrade(self):
+        self.assertEqual(cloud.selected(), 'production-tpm')
+        cloud.atomic(cloud.LEGACY / 'certs/client.crt', 'existing')
+        self.assertEqual(cloud.selected(), 'production-est')
+        self.assertEqual(cloud.render(cloud.selected())[1], cloud.LEGACY)
+        cloud.atomic(cloud.ACTIVE, 'sc-main-tpm')
+        self.assertEqual(cloud.selected(), 'sc-main-tpm')
+
+    def test_rollback(self):
+        cloud.atomic(cloud.ACTIVE, 'sc-main-tpm')
+        with patch.object(cloud, 'control') as service, patch.object(cloud, 'ready', side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                cloud.switch('staging-est')
+            self.assertEqual(cloud.selected(), 'sc-main-tpm')
+            self.assertEqual([c.args[0] for c in service.call_args_list], ['stop', 'start', 'stop', 'start'])
+            with self.assertRaises(ValueError):
+                cloud.switch('../bad')
+
+    def test_enrollment(self):
+        for mode, args in [('software', ['enrollment', 'enroll-otp', '--otp']), ('tpm', ['enrollment', 'enroll-otp', '--otp']), ('est', ['est', 'enroll', '--otp-code'])]:
+            name = 'sc-main-' + mode
+            cloud.atomic(cloud.ACTIVE, name)
+            with patch.object(cloud, 'ready'), patch.object(cloud.subprocess, 'check_output', return_value=b'') as help_text, patch.object(cloud.subprocess, 'run') as run:
+                with self.assertRaises(ValueError):
+                    cloud.enroll('staging-' + mode)
+                with patch('sys.stdin', io.StringIO('bad')), self.assertRaises(ValueError):
+                    cloud.enroll(name)
+                run.assert_not_called()
+                with patch('sys.stdin', io.StringIO('abcd-1234\n')), self.assertRaises(SystemExit):
+                    cloud.enroll(name)
+                self.assertEqual(run.call_args.args[0][1:4], args)
+                help_text.return_value = b'--otp-stdin'
+                with patch('sys.stdin', io.StringIO('abcd-1234\n')), self.assertRaises(SystemExit):
+                    cloud.enroll(name)
+                self.assertNotIn('abcd-1234', run.call_args.args[0])
+                self.assertEqual(run.call_args.args[0][3], '--otp-stdin')
+                self.assertEqual(run.call_args.kwargs['input'], b'abcd-1234\n')
+
+    def test_daemon_profile(self):
+        name = 'staging-est'
+        with patch.object(cloud.subprocess, 'check_output', return_value=json.dumps(
+                {'running': True, 'config': cloud.render(name)[0]})):
+            cloud.ready(name)
