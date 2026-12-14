@@ -32,11 +32,12 @@ on:
 
 env:
   BB_NUMBER_THREADS: "5"
+  BB_NUMBER_PARSE_THREADS: "8"
   PARALLEL_MAKE: "-j 5"
   SOURCEROOT: ${{ github.workspace }}/source
   # bundle manifest version, must match the --version of "pionixcli bundle upload"
   FIRMWARE_VERSION: "${{ github.run_number }}-${{ github.run_attempt }}"
-  BB_ENV_PASSTHROUGH_ADDITIONS: "SOURCEROOT DL_DIR SSTATE_DIR OVERWRITE_DISPLAY_APP_REF FIRMWARE_VERSION"
+  BB_ENV_PASSTHROUGH_ADDITIONS: "BB_NUMBER_THREADS BB_NUMBER_PARSE_THREADS PARALLEL_MAKE SOURCEROOT DL_DIR SSTATE_DIR OVERWRITE_DISPLAY_APP_REF FIRMWARE_VERSION"
 
 jobs:
   build:
@@ -105,24 +106,6 @@ jobs:
       run: |
         echo "OVERWRITE_DISPLAY_APP_REF=$DISPLAY_REF" >> "$GITHUB_ENV"
 
-    - name: Set up SSH key
-      env:
-        SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-      run: |
-        umask 077
-        mkdir -p ~/.ssh
-        echo "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
-        chmod 600 ~/.ssh/id_ed25519
-
-        # Pin the GitHub host key for SSH over port 443.
-        cat > ~/.ssh/config <<'EOF'
-        Host github.com
-          HostName ssh.github.com
-          Port 443
-          StrictHostKeyChecking yes
-        EOF
-        echo '[ssh.github.com]:443 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > ~/.ssh/known_hosts
-
     # The runner image provides the Yocto dependencies and en_US.UTF-8.
     - name: Download the Pionix CLI
       run: |
@@ -153,6 +136,7 @@ jobs:
       env:
         PIONIX_CLOUD_API_KEY: ${{ secrets.PIONIX_CLOUD_API_KEY }}
       run: |
+        : "${PIONIX_CLOUD_API_KEY:?Configure the Cloud bundle upload secret}"
         ./pionixcli bundle upload \
           --edition-id com.pionix.belaybox \
           --version "${{ env.FIRMWARE_VERSION }}" \
@@ -204,6 +188,7 @@ jobs:
       env:
         PIONIX_CLOUD_API_KEY: ${{ secrets.PIONIX_CLOUD_API_KEY }}
       run: |
+        : "${PIONIX_CLOUD_API_KEY:?Configure the Cloud bundle upload secret}"
         ./pionixcli bundle upload \
           --edition-id com.pionix.umwcharger \
           --version "${{ env.FIRMWARE_VERSION }}" \
@@ -235,7 +220,3 @@ jobs:
       run: |
         echo "Checking available storage on runner..."
         df -h
-
-    - name: Clean up SSH key
-      if: always()
-      run: rm -f ~/.ssh/id_ed25519
