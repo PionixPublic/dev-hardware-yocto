@@ -125,11 +125,11 @@ jobs:
 
     - name: Clean up old files in build output
       run: |
-        echo "Deleting files older than 1 day in ${{ github.workspace }}/build/tmp/deploy/images/raspberrypi4/..."
-        if [ -d ${{ github.workspace }}/build/tmp/deploy/images/raspberrypi4/ ]; then
-          find ${{ github.workspace }}/build/tmp/deploy/images/raspberrypi4/ -type f -mtime +1 -print -delete
+        echo "Deleting files older than 1 day in ${{ github.workspace }}/build/tmp/deploy/images/raspberrypi4-64/..."
+        if [ -d ${{ github.workspace }}/build/tmp/deploy/images/raspberrypi4-64/ ]; then
+          find ${{ github.workspace }}/build/tmp/deploy/images/raspberrypi4-64/ -type f -mtime +1 -print -delete
         else
-          echo "Directory ${{ github.workspace }}/build/tmp/deploy/images/raspberrypi4/ does not exist. Skipping cleanup."
+          echo "Directory ${{ github.workspace }}/build/tmp/deploy/images/raspberrypi4-64/ does not exist. Skipping cleanup."
         fi
 
     - name: Set OVERWRITE_DISPLAY_APP_REF
@@ -191,8 +191,8 @@ jobs:
         format: raw
         repository: belaybox-bundle
         coordinates: directory=${{ env.RELEASE_CHANNEL }}
-        assets: filename=belaybox-bundle-raspberrypi4-${{ github.run_number }}-${{ github.run_attempt }}.raucb
-        filename: build/tmp/deploy/images/raspberrypi4/belaybox-bundle-raspberrypi4.raucb
+        assets: filename=belaybox-bundle-raspberrypi4-64-${{ github.run_number }}-${{ github.run_attempt }}.raucb
+        filename: build/tmp/deploy/images/raspberrypi4-64/belaybox-bundle-raspberrypi4-64.raucb
 
     - name: Pionix Cloud Publish Belaybox Bundle
       if: steps.build-belay-box.outcome == 'success'
@@ -202,7 +202,7 @@ jobs:
         ./pionixcli bundle upload \
           --edition-id com.pionix.belaybox \
           --version "${{ env.FIRMWARE_VERSION }}" \
-          --input build/tmp/deploy/images/raspberrypi4/belaybox-bundle-raspberrypi4.raucb \
+          --input build/tmp/deploy/images/raspberrypi4-64/belaybox-bundle-raspberrypi4-64.raucb \
           --release-channel "${{ env.RELEASE_CHANNEL }}"
 
     - name: Build belaybox-image
@@ -216,9 +216,9 @@ jobs:
       run: |
         . ${{ env.SOURCEROOT }}/poky/oe-init-build-env
         bitbake belaybox-image
-        echo "Testing the image integrity and showing the SHA256 sum of build/tmp/deploy/images/raspberrypi4/belaybox-image-raspberrypi4.wic.bz2"
-        bunzip2 -t tmp/deploy/images/raspberrypi4/belaybox-image-raspberrypi4.wic.bz2
-        sha256sum tmp/deploy/images/raspberrypi4/belaybox-image-raspberrypi4.wic.bz2
+        echo "Testing the image integrity and showing the SHA256 sum of build/tmp/deploy/images/raspberrypi4-64/belaybox-image-raspberrypi4-64.rootfs.wic.bz2"
+        bunzip2 -t tmp/deploy/images/raspberrypi4-64/belaybox-image-raspberrypi4-64.rootfs.wic.bz2
+        sha256sum tmp/deploy/images/raspberrypi4-64/belaybox-image-raspberrypi4-64.rootfs.wic.bz2
 
     - name: Nexus Repo Publish Belaybox Image (wic.bz2)
       if: steps.build-belay-box-image.outcome == 'success'
@@ -230,8 +230,8 @@ jobs:
         format: raw
         repository: belaybox-image
         coordinates: directory=${{ env.RELEASE_CHANNEL }}
-        assets: filename=belaybox-image-raspberrypi4-${{ github.run_number }}-${{ github.run_attempt }}.wic.bz2
-        filename: build/tmp/deploy/images/raspberrypi4/belaybox-image-raspberrypi4.wic.bz2
+        assets: filename=belaybox-image-raspberrypi4-64-${{ github.run_number }}-${{ github.run_attempt }}.wic.bz2
+        filename: build/tmp/deploy/images/raspberrypi4-64/belaybox-image-raspberrypi4-64.rootfs.wic.bz2
 
     - name: Nexus Repo Publish Belaybox Image (wic.bmap)
       if: steps.build-belay-box-image.outcome == 'success'
@@ -243,8 +243,8 @@ jobs:
         format: raw
         repository: belaybox-image
         coordinates: directory=${{ env.RELEASE_CHANNEL }}
-        assets: filename=belaybox-image-raspberrypi4-${{ github.run_number }}-${{ github.run_attempt }}.wic.bmap
-        filename: build/tmp/deploy/images/raspberrypi4/belaybox-image-raspberrypi4.wic.bmap
+        assets: filename=belaybox-image-raspberrypi4-64-${{ github.run_number }}-${{ github.run_attempt }}.wic.bmap
+        filename: build/tmp/deploy/images/raspberrypi4-64/belaybox-image-raspberrypi4-64.rootfs.wic.bmap
 
     - name: Build belaybox SDK
       id: build-belay-box-sdk
@@ -268,8 +268,8 @@ jobs:
         format: raw
         repository: belaybox-image
         coordinates: directory=${{ env.RELEASE_CHANNEL }}
-        assets: filename=poky-glibc-x86_64-belaybox-image-cortexa7t2hf-neon-vfpv4-raspberrypi4-toolchain-4.0.16-${{ github.run_number }}-${{ github.run_attempt }}.sh
-        filename: build/tmp/deploy/sdk/poky-glibc-x86_64-belaybox-image-cortexa7t2hf-neon-vfpv4-raspberrypi4-toolchain-4.0.16.sh
+        assets: filename=poky-glibc-x86_64-belaybox-image-cortexa72-raspberrypi4-64-toolchain-5.0.15-${{ github.run_number }}-${{ github.run_attempt }}.sh
+        filename: build/tmp/deploy/sdk/poky-glibc-x86_64-belaybox-image-cortexa72-raspberrypi4-64-toolchain-5.0.15.sh
 
     - name: Build umwcharger-bundle
       id: build-umwcharger
@@ -294,8 +294,8 @@ jobs:
         format: raw
         repository: umwcharger-bundle
         coordinates: directory=${{ env.RELEASE_CHANNEL }}
-        assets: filename=umwcharger-bundle-raspberrypi4-${{ github.run_number }}-${{ github.run_attempt }}.raucb
-        filename: build/tmp/deploy/images/raspberrypi4/umwcharger-bundle-raspberrypi4.raucb
+        assets: filename=umwcharger-bundle-raspberrypi4-64-${{ github.run_number }}-${{ github.run_attempt }}.raucb
+        filename: build/tmp/deploy/images/raspberrypi4-64/umwcharger-bundle-raspberrypi4-64.raucb
 
     - name: Pionix Cloud Publish Umwcharger Bundle
       if: steps.build-umwcharger.outcome == 'success'
@@ -305,7 +305,7 @@ jobs:
         ./pionixcli bundle upload \
           --edition-id com.pionix.umwcharger \
           --version "${{ env.FIRMWARE_VERSION }}" \
-          --input build/tmp/deploy/images/raspberrypi4/umwcharger-bundle-raspberrypi4.raucb \
+          --input build/tmp/deploy/images/raspberrypi4-64/umwcharger-bundle-raspberrypi4-64.raucb \
           --release-channel "${{ env.RELEASE_CHANNEL }}"
 
     - name: Build umwcharger-image
@@ -319,9 +319,9 @@ jobs:
       run: |
         . ${{ env.SOURCEROOT }}/poky/oe-init-build-env
         bitbake umwcharger-image
-        echo "Testing the image integrity and showing the SHA256 sum of build/tmp/deploy/images/raspberrypi4/umwcharger-image-raspberrypi4.wic.bz2"
-        bunzip2 -t tmp/deploy/images/raspberrypi4/umwcharger-image-raspberrypi4.wic.bz2
-        sha256sum tmp/deploy/images/raspberrypi4/umwcharger-image-raspberrypi4.wic.bz2
+        echo "Testing the image integrity and showing the SHA256 sum of build/tmp/deploy/images/raspberrypi4-64/umwcharger-image-raspberrypi4-64.rootfs.wic.bz2"
+        bunzip2 -t tmp/deploy/images/raspberrypi4-64/umwcharger-image-raspberrypi4-64.rootfs.wic.bz2
+        sha256sum tmp/deploy/images/raspberrypi4-64/umwcharger-image-raspberrypi4-64.rootfs.wic.bz2
 
     - name: Nexus Repo Publish Umwcharger Image (wic.bz2)
       if: steps.build-umwcharger-image.outcome == 'success'
@@ -333,8 +333,8 @@ jobs:
         format: raw
         repository: umwcharger-image
         coordinates: directory=${{ env.RELEASE_CHANNEL }}
-        assets: filename=umwcharger-image-raspberrypi4-${{ github.run_number }}-${{ github.run_attempt }}.wic.bz2
-        filename: build/tmp/deploy/images/raspberrypi4/umwcharger-image-raspberrypi4.wic.bz2
+        assets: filename=umwcharger-image-raspberrypi4-64-${{ github.run_number }}-${{ github.run_attempt }}.wic.bz2
+        filename: build/tmp/deploy/images/raspberrypi4-64/umwcharger-image-raspberrypi4-64.rootfs.wic.bz2
 
     - name: Nexus Repo Publish Umwcharger Image (wic.bmap)
       if: steps.build-umwcharger-image.outcome == 'success'
@@ -346,8 +346,8 @@ jobs:
         format: raw
         repository: umwcharger-image
         coordinates: directory=${{ env.RELEASE_CHANNEL }}
-        assets: filename=umwcharger-image-raspberrypi4-${{ github.run_number }}-${{ github.run_attempt }}.wic.bmap
-        filename: build/tmp/deploy/images/raspberrypi4/umwcharger-image-raspberrypi4.wic.bmap
+        assets: filename=umwcharger-image-raspberrypi4-64-${{ github.run_number }}-${{ github.run_attempt }}.wic.bmap
+        filename: build/tmp/deploy/images/raspberrypi4-64/umwcharger-image-raspberrypi4-64.rootfs.wic.bmap
 
     - name: Create temp folder for deployment files for pionix-update.de
       id: prepare_for_deployment
@@ -365,14 +365,14 @@ jobs:
         inputs.deploy-to-pionix-update-site == 'yes'
       run: |
         echo "Assembling belaybox files in: $LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE"
-        cp --dereference build/tmp/deploy/images/raspberrypi4/belaybox-bundle-raspberrypi4.raucb* \
-          "$LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE/belaybox-bundle-raspberrypi4-${{ steps.set-version-info.outputs.version_info }}-${{ github.run_number }}-${{ github.run_attempt }}.raucb"
-        cp --dereference build/tmp/deploy/images/raspberrypi4/belaybox-image-raspberrypi4.wic.bz2* \
-          "$LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE/belaybox-image-raspberrypi4-${{ steps.set-version-info.outputs.version_info }}-${{ github.run_number }}-${{ github.run_attempt }}.wic.bz2"
-        cp --dereference build/tmp/deploy/images/raspberrypi4/belaybox-image-raspberrypi4.wic.bmap* \
-          "$LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE/belaybox-image-raspberrypi4-${{ steps.set-version-info.outputs.version_info }}-${{ github.run_number }}-${{ github.run_attempt }}.wic.bmap"
-        cp --dereference build/tmp/deploy/sdk/poky-glibc-x86_64-belaybox-image-cortexa7t2hf-neon-vfpv4-raspberrypi4-toolchain-4.0.16.sh \
-          "$LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE/poky-glibc-x86_64-belaybox-image-cortexa7t2hf-neon-vfpv4-raspberrypi4-toolchain-4.0.16-${{ steps.set-version-info.outputs.version_info }}-${{ github.run_number }}-${{ github.run_attempt }}.sh"
+        cp --dereference build/tmp/deploy/images/raspberrypi4-64/belaybox-bundle-raspberrypi4-64.raucb* \
+          "$LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE/belaybox-bundle-raspberrypi4-64-${{ steps.set-version-info.outputs.version_info }}-${{ github.run_number }}-${{ github.run_attempt }}.raucb"
+        cp --dereference build/tmp/deploy/images/raspberrypi4-64/belaybox-image-raspberrypi4-64.rootfs.wic.bz2* \
+          "$LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE/belaybox-image-raspberrypi4-64-${{ steps.set-version-info.outputs.version_info }}-${{ github.run_number }}-${{ github.run_attempt }}.wic.bz2"
+        cp --dereference build/tmp/deploy/images/raspberrypi4-64/belaybox-image-raspberrypi4-64.rootfs.wic.bmap* \
+          "$LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE/belaybox-image-raspberrypi4-64-${{ steps.set-version-info.outputs.version_info }}-${{ github.run_number }}-${{ github.run_attempt }}.wic.bmap"
+        cp --dereference build/tmp/deploy/sdk/poky-glibc-x86_64-belaybox-image-cortexa72-raspberrypi4-64-toolchain-5.0.15.sh \
+          "$LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE/poky-glibc-x86_64-belaybox-image-cortexa72-raspberrypi4-64-toolchain-5.0.15-${{ steps.set-version-info.outputs.version_info }}-${{ github.run_number }}-${{ github.run_attempt }}.sh"
 
     - name: Assemble umwcharger deployment files for pionix-update.de
       id: prepare_deploy_umwcharger
@@ -382,12 +382,12 @@ jobs:
         inputs.deploy-to-pionix-update-site == 'yes'
       run: |
         echo "Assembling umwcharger files in: $LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE"
-        cp --dereference build/tmp/deploy/images/raspberrypi4/umwcharger-bundle-raspberrypi4.raucb* \
-          "$LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE/umwcharger-bundle-raspberrypi4-${{ steps.set-version-info.outputs.version_info }}-${{ github.run_number }}-${{ github.run_attempt }}.raucb"
-        cp --dereference build/tmp/deploy/images/raspberrypi4/umwcharger-image-raspberrypi4.wic.bz2* \
-          "$LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE/umwcharger-image-raspberrypi4-${{ steps.set-version-info.outputs.version_info }}-${{ github.run_number }}-${{ github.run_attempt }}.wic.bz2"
-        cp --dereference build/tmp/deploy/images/raspberrypi4/umwcharger-image-raspberrypi4.wic.bmap* \
-          "$LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE/umwcharger-image-raspberrypi4-${{ steps.set-version-info.outputs.version_info }}-${{ github.run_number }}-${{ github.run_attempt }}.wic.bmap"
+        cp --dereference build/tmp/deploy/images/raspberrypi4-64/umwcharger-bundle-raspberrypi4-64.raucb* \
+          "$LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE/umwcharger-bundle-raspberrypi4-64-${{ steps.set-version-info.outputs.version_info }}-${{ github.run_number }}-${{ github.run_attempt }}.raucb"
+        cp --dereference build/tmp/deploy/images/raspberrypi4-64/umwcharger-image-raspberrypi4-64.rootfs.wic.bz2* \
+          "$LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE/umwcharger-image-raspberrypi4-64-${{ steps.set-version-info.outputs.version_info }}-${{ github.run_number }}-${{ github.run_attempt }}.wic.bz2"
+        cp --dereference build/tmp/deploy/images/raspberrypi4-64/umwcharger-image-raspberrypi4-64.rootfs.wic.bmap* \
+          "$LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE/umwcharger-image-raspberrypi4-64-${{ steps.set-version-info.outputs.version_info }}-${{ github.run_number }}-${{ github.run_attempt }}.wic.bmap"
 
     - name: Upload ftp
       if: >

@@ -45,7 +45,7 @@ dtoverlay=i2c-rtc,pcf85063,i2c_csi_dsi,addr=0x51
 include antenna.txt
 
 [all]
-arm_64bit=0
+arm_64bit=@ARM_64BIT@
 dtoverlay=disable-bt
 enable_uart=1
 dtoverlay=qca7000,speed=12000000

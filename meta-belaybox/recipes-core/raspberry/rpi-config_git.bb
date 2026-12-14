@@ -26,6 +26,7 @@ do_deploy() {
     CONFIG=${DEPLOYDIR}/${BOOTFILES_DIR_NAME}/config.txt
 
     cp ${S}/config.txt $CONFIG
+    sed -i "s/@ARM_64BIT@/${@int(d.getVar('TARGET_ARCH') == 'aarch64')}/g" "$CONFIG"
 
     case "${WIFI_ANTENNA}" in
         internal) ANTENNA_CONFIG="dtparam=ant1" ;;

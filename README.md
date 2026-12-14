@@ -127,13 +127,15 @@ bitbake umwcharger-bundle
 ```
 
 Build one image or bundle per `bitbake` call. All images write the same
-`tmp/deploy/images/raspberrypi4/boot.tar.xz`, and building two at once can put the wrong boot
+`tmp/deploy/images/raspberrypi4-64/boot.tar.xz`, and building two at once can put the wrong boot
 files into a bundle.
 
-Results in `build/tmp/deploy/images/raspberrypi4/`:
+The default CM4 target is `raspberrypi4-64`. Its machine definition selects the ARM64 kernel and boot command. Use a fresh build directory when changing architectures.
 
-- `<product>-image-raspberrypi4.rootfs.wic.bz2` + `.wic.bmap`: full SD card / eMMC image
-- `<product>-bundle-raspberrypi4.raucb`: RAUC update bundle
+Results in `build/tmp/deploy/images/raspberrypi4-64/`:
+
+- `<product>-image-raspberrypi4-64.rootfs.wic.bz2` + `.wic.bmap`: full SD card / eMMC image
+- `<product>-bundle-raspberrypi4-64.raucb`: RAUC update bundle
 
 ## 5. Install
 
@@ -141,9 +143,9 @@ Results in `build/tmp/deploy/images/raspberrypi4/`:
 > **Warning:** check the device name twice. Writing to the wrong device destroys your host's data.
 
 ```
-cd build/tmp/deploy/images/raspberrypi4/
+cd build/tmp/deploy/images/raspberrypi4-64/
 sudo umount /dev/sdX*
-sudo bmaptool copy belaybox-image-raspberrypi4.rootfs.wic.bz2 /dev/sdX
+sudo bmaptool copy belaybox-image-raspberrypi4-64.rootfs.wic.bz2 /dev/sdX
 ```
 
 ### Bundle, through the Pionix Cloud
@@ -157,7 +159,7 @@ streams bundles and needs a server with range requests, e.g.
 `pip install rangehttpserver && python3 -m RangeHTTPServer`. Then on the device:
 
 ```
-rauc install /path/to/belaybox-bundle-raspberrypi4.raucb   # or http://<host>:8000/...
+rauc install /path/to/belaybox-bundle-raspberrypi4-64.raucb   # or http://<host>:8000/...
 tryboot
 ```
 

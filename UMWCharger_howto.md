@@ -44,7 +44,7 @@ Point the link back to `../../usr` to return to the image's EVerest.
 Normally the Pionix Cloud updates an enrolled charger (edition `com.pionix.umwcharger`). By hand:
 
 ```
-rauc install http://<host>:8000/umwcharger-bundle-raspberrypi4.raucb
+rauc install http://<host>:8000/umwcharger-bundle-raspberrypi4-64.raucb
 tryboot
 ```
 
@@ -64,7 +64,7 @@ cloud-connector, or one that is not enrolled, and their RAUC compatible is `Bela
 `uMWCharger`. The upgrade is a one-time manual install. After it, the charger receives cloud
 updates like any other.
 
-1. Get the current `umwcharger-bundle-raspberrypi4.raucb`.
+1. Get the current `umwcharger-bundle-raspberrypi4-64.raucb`.
 2. Check the charger. Note which slot is booted, and that both are healthy if possible:
    ```
    rauc status
@@ -75,10 +75,10 @@ updates like any other.
 3. Copy the bundle over and install it. `--ignore-compatible` is needed because of the
    `Belaybox` → `uMWCharger` switch:
    ```
-   scp umwcharger-bundle-raspberrypi4.raucb root@<charger>:/var/tmp/   # on the large overlay partition
+   scp umwcharger-bundle-raspberrypi4-64.raucb root@<charger>:/var/tmp/   # on the large overlay partition
    ssh root@<charger>
-   rauc install --ignore-compatible /var/tmp/umwcharger-bundle-raspberrypi4.raucb
-   rm /var/tmp/umwcharger-bundle-raspberrypi4.raucb
+   rauc install --ignore-compatible /var/tmp/umwcharger-bundle-raspberrypi4-64.raucb
+   rm /var/tmp/umwcharger-bundle-raspberrypi4-64.raucb
    tryboot
    ```
    The bundle replaces the old RAUC backend during the install, so the new kernel lands in the
