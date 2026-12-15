@@ -4,8 +4,11 @@ Login over ssh as `root`. Build and general update instructions are in [README.m
 
 ## Log files
 
-EVerest session logs are written to `/var/everest-logs`. lighttpd serves this folder over HTTP
-on port 80 of the charger.
+EVerest logs are written to `/var/log/everest`, a link to the persistent `/var/lib/everest/logs`:
+`session/` (EvseManager session logs), `pcap/` (PacketSniffer), `ocpp/` (OCPP messages) and
+`tls-keys/` (TLS key log, root only). lighttpd serves this folder over HTTP on port 80 of the
+charger, except `tls-keys/`. `everest-logs-cleanup.timer` deletes the oldest entries hourly once
+the folder is over 2 GB (`EVEREST_LOG_CAP_MB` in `everest-logs-cleanup.service`).
 
 System logs: `journalctl -u everest`, `-u display-app`, `-u cloud-connector`, `-u rauc-commit`.
 
