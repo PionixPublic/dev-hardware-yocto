@@ -1,0 +1,10 @@
+[Unit]
+Description=Cap the EVerest log folder size
+RequiresMountsFor=/var/lib/everest/logs
+
+[Service]
+Type=oneshot
+Environment=EVEREST_LOG_CAP_MB=2048
+ExecStart=/usr/bin/everest-logs-cleanup.sh
+Nice=19
+IOSchedulingClass=idle
