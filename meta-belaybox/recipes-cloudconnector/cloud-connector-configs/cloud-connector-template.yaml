@@ -62,6 +62,10 @@ cloud_connector:
             config_dir: "@CC_EVEREST_CONFIG_DIR@"
             config_symlink: "/etc/everest/everest.yaml"
             include_rfid_token_value: false
+            # EvseManager session_logging_path (eventlog.csv) and PacketSniffer
+            # session_logging_path of the EVerest configs
+            ocpp_session_log_path: "/var/log/everest/session"
+            packet_capture_path: "/var/log/everest/pcap"
             mqtt:
               allow_remote_plaintext: false
               enabled: true
