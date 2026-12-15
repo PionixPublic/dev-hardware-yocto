@@ -42,7 +42,7 @@ import subprocess
 import re
 
 # Use SOURCEROOT environment variable, with a default fallback
-layers_location = os.environ.get("SOURCEROOT", os.path.join("..", "source"))
+layers_location = os.environ.get("SOURCEROOT", os.path.join(".", "source"))
 
 # Ensure layers_location does not end with a slash
 layers_location = os.path.normpath(layers_location)
