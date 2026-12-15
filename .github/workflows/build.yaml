@@ -24,19 +24,21 @@ on:
         default: 'https://cloud.pionix.com'
   push:
     branches:
-      - kirkstone
-      - 'kirkstone-release/*'
+      - wrynose
+      - 'wrynose-release/*'
   pull_request:
     branches:
-     - '*'
+      - wrynose
+      - 'wrynose-release/*'
 
 env:
   BB_NUMBER_THREADS: "16"
   BB_NUMBER_PARSE_THREADS: "16"
   PARALLEL_MAKE: "-j 16"
   SOURCEROOT: ${{ github.workspace }}/source
+  YOCTO_SERIES: "wrynose"
   # bundle manifest version, must match the --version of "pionixcli bundle upload"
-  FIRMWARE_VERSION: "${{ github.run_number }}-${{ github.run_attempt }}"
+  FIRMWARE_VERSION: "${{ github.run_number }}-${{ github.run_attempt }}-wrynose"
   BB_ENV_PASSTHROUGH_ADDITIONS: "BB_NUMBER_THREADS BB_NUMBER_PARSE_THREADS PARALLEL_MAKE SOURCEROOT DL_DIR SSTATE_DIR OVERWRITE_DISPLAY_APP_REF FIRMWARE_VERSION"
 
 jobs:
@@ -56,25 +58,19 @@ jobs:
 
     - name: Set release channel
       run: |
-        if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-          echo "RELEASE_CHANNEL=manually-triggered" >> "$GITHUB_ENV"
-          echo "Workflow was manually triggered. Release channel set to 'manually-triggered'."
-        else
-          # Use GITHUB_HEAD_REF for PRs (if available) or extract branch from GITHUB_REF
-          branch="${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}"
-          echo "Branch name: $branch"
-
-          if [[ "$branch" == "kirkstone" ]]; then
-            echo "RELEASE_CHANNEL=kirkstone" >> "$GITHUB_ENV"
-          elif [[ "$branch" == release/* ]]; then # Matches branches like release/v1.0, release/feature-foo
-            echo "RELEASE_CHANNEL=latest-release-branch-build" >> "$GITHUB_ENV"
-          elif [[ "$branch" == kirkstone-release/* ]]; then # Matches branches like kirkstone-release/v1.0
-             echo "RELEASE_CHANNEL=latest-release-branch-build" >> "$GITHUB_ENV"
-          else
-            echo "RELEASE_CHANNEL=latest-pr" >> "$GITHUB_ENV"
-          fi
-        fi
-        echo "Final RELEASE_CHANNEL is: ${RELEASE_CHANNEL}"
+        case "$GITHUB_EVENT_NAME" in
+          pull_request) channel=latest-pr ;;
+          workflow_dispatch) channel=manually-triggered ;;
+          push)
+            case "$GITHUB_REF_NAME" in
+              "$YOCTO_SERIES") channel=main ;;
+              "$YOCTO_SERIES"-release/*) channel=releases ;;
+              *) exit 1 ;;
+            esac
+            ;;
+          *) exit 1 ;;
+        esac
+        echo "RELEASE_CHANNEL=$YOCTO_SERIES-$channel" | tee -a "$GITHUB_ENV"
 
     - name: Checkout repository
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
