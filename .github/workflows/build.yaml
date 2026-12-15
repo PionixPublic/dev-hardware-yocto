@@ -1,4 +1,4 @@
-name: Build All Bitbake Targets, Publish to Nexus, and Publish Bundles to Pionix Cloud
+name: Build BitBake targets and publish bundles to Pionix Cloud
 
 on:
   workflow_dispatch: # Manual trigger
@@ -18,75 +18,38 @@ on:
           - 'umwcharger-image'
           - 'belaybox-image'
           - 'belaybox-sdk'
-      deploy-to-pionix-update-site:
-        description: 'If set to yes, will upload to Hetzner - aka pionix-update.de'
-        type: choice
-        default: 'no'
-        options:
-          - 'yes'
-          - 'no'
-      version_info:
-        description: 'The version information that can be added to the binaries for the deployment'
-        required: false
-        default: ''
-      pionix_update_destination_deploy_dir_input:
-        description: "The location on the server where the binaries will be deployed"
-        required: false
-        default: '/public_html/releases/candidate/'
       pionix-cloud-domain:
         description: 'URL of the Pionix Cloud (e.g. https://cloud.pionix.com)'
         required: false
         default: 'https://cloud.pionix.com'
   push:
     branches:
-      - kirkstone
-      - 'kirkstone-release/*'
+      - wrynose
+      - 'wrynose-release/*'
   pull_request:
     branches:
-     - '*'
+      - wrynose
+      - 'wrynose-release/*'
 
 env:
-  BB_NUMBER_THREADS: "5"
-  PARALLEL_MAKE: "-j 5"
+  BB_NUMBER_THREADS: "16"
+  BB_NUMBER_PARSE_THREADS: "16"
+  PARALLEL_MAKE: "-j 16"
   SOURCEROOT: ${{ github.workspace }}/source
-  SSTATE_DIR: "${HOME}/data/bitbake.sstate"
-  DL_DIR: "${HOME}/data/bitbake.downloads"
+  YOCTO_SERIES: "wrynose"
   # bundle manifest version, must match the --version of "pionixcli bundle upload"
-  FIRMWARE_VERSION: "${{ github.run_number }}-${{ github.run_attempt }}"
-  BB_ENV_PASSTHROUGH_ADDITIONS: "SOURCEROOT DL_DIR SSTATE_DIR OVERWRITE_DISPLAY_APP_REF FIRMWARE_VERSION"
+  FIRMWARE_VERSION: "${{ github.run_number }}-${{ github.run_attempt }}-wrynose"
+  BB_ENV_PASSTHROUGH_ADDITIONS: "BB_NUMBER_THREADS BB_NUMBER_PARSE_THREADS PARALLEL_MAKE SOURCEROOT DL_DIR SSTATE_DIR OVERWRITE_DISPLAY_APP_REF FIRMWARE_VERSION"
 
 jobs:
   build:
-    runs-on: yocto-runner
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: yocto-public
     timeout-minutes: 360
     permissions:
       contents: read
       packages: read
-      pull-requests: write
-      actions: read
     steps:
-    - name: Set version_info from branch name if not provided via input
-      id: set-version-info
-      run: |
-        # Check if the input parameter 'version_info' is empty
-        if [ -z "${{ github.event.inputs.version_info }}" ]; then
-          # Extract branch name from GITHUB_REF.
-          VERSION_INFO=$(echo "${GITHUB_REF}" | awk -F'/' '{print $3}')
-          echo "No version_info provided, using branch name: ${VERSION_INFO}"
-        else
-          echo "Using provided version_info: ${{ github.event.inputs.version_info }}"
-          VERSION_INFO="${{ github.event.inputs.version_info }}"
-        fi
-        echo "version_info=${VERSION_INFO}" >> $GITHUB_OUTPUT
-
-    - name: Collect workflow telemetry
-      uses: catchpoint/workflow-telemetry-action@v2
-      with:
-        comment_on_pr: false
-
-    - name: Inject slug/short variables
-      uses: rlespinasse/github-slug-action@v4
-
     # This is useful for debugging, because the pipeline depends a lot on the runner-setup.
     - name: Check available storage
       run: |
@@ -95,33 +58,33 @@ jobs:
 
     - name: Set release channel
       run: |
-        if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-          echo "RELEASE_CHANNEL=manually-triggered" >> "$GITHUB_ENV"
-          echo "Workflow was manually triggered. Release channel set to 'manually-triggered'."
-        else
-          # Use GITHUB_HEAD_REF for PRs (if available) or extract branch from GITHUB_REF
-          branch="${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}"
-          echo "Branch name: $branch"
-
-          if [[ "$branch" == "kirkstone" ]]; then
-            echo "RELEASE_CHANNEL=kirkstone" >> "$GITHUB_ENV"
-          elif [[ "$branch" == release/* ]]; then # Matches branches like release/v1.0, release/feature-foo
-            echo "RELEASE_CHANNEL=latest-release-branch-build" >> "$GITHUB_ENV"
-          elif [[ "$branch" == kirkstone-release/* ]]; then # Matches branches like kirkstone-release/v1.0
-             echo "RELEASE_CHANNEL=latest-release-branch-build" >> "$GITHUB_ENV"
-          else
-            echo "RELEASE_CHANNEL=latest-pr" >> "$GITHUB_ENV"
-          fi
-        fi
-        echo "Final RELEASE_CHANNEL is: ${RELEASE_CHANNEL}"
+        case "$GITHUB_EVENT_NAME" in
+          pull_request) channel=latest-pr ;;
+          workflow_dispatch) channel=manually-triggered ;;
+          push)
+            case "$GITHUB_REF_NAME" in
+              "$YOCTO_SERIES") channel=main ;;
+              "$YOCTO_SERIES"-release/*) channel=releases ;;
+              *) exit 1 ;;
+            esac
+            ;;
+          *) exit 1 ;;
+        esac
+        echo "RELEASE_CHANNEL=$YOCTO_SERIES-$channel" | tee -a "$GITHUB_ENV"
 
     - name: Checkout repository
-      uses: actions/checkout@v4
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      with:
+        persist-credentials: false
 
-    - name: Set PIONIX_CLOUD_DOMAIN environment variable
+    - name: Configure build caches and Cloud endpoint
+      env:
+        CLOUD_DOMAIN: ${{ inputs.pionix-cloud-domain || 'https://cloud.pionix.com' }}
       run: |
-        echo "PIONIX_CLOUD_DOMAIN=${{ github.event.inputs.pionix-cloud-domain || 'https://cloud.pionix.com' }}" >> $GITHUB_ENV
-        echo "PIONIX_CLOUD_API_URL=${{ github.event.inputs.pionix-cloud-domain || 'https://cloud.pionix.com' }}/api" >> $GITHUB_ENV
+        echo "SSTATE_DIR=$HOME/data/bitbake.sstate" >> "$GITHUB_ENV"
+        echo "DL_DIR=$HOME/data/bitbake.downloads" >> "$GITHUB_ENV"
+        echo "PIONIX_CLOUD_DOMAIN=$CLOUD_DOMAIN" >> $GITHUB_ENV
+        echo "PIONIX_CLOUD_API_URL=$CLOUD_DOMAIN/api" >> $GITHUB_ENV
 
     - name: Clean up old files in build output
       run: |
@@ -134,32 +97,15 @@ jobs:
 
     - name: Set OVERWRITE_DISPLAY_APP_REF
       if: github.event.inputs.overwrite-display-app-ref
-      run: |
-        echo "OVERWRITE_DISPLAY_APP_REF=${{ github.event.inputs.overwrite-display-app-ref }}" >> $GITHUB_ENV
-
-    - name: Set up SSH key
       env:
-        SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        DISPLAY_REF: ${{ inputs.overwrite-display-app-ref }}
       run: |
-        mkdir -p ~/.ssh
-        echo "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
-        chmod 600 ~/.ssh/id_ed25519
+        echo "OVERWRITE_DISPLAY_APP_REF=$DISPLAY_REF" >> "$GITHUB_ENV"
 
-        # Check if github.com is already in known_hosts, if not, add it
-        if ! grep -q "^github.com " ~/.ssh/known_hosts; then
-          ssh-keyscan github.com >> ~/.ssh/known_hosts
-        fi
-
-    - name: Set up environment
+    # The runner image provides the Yocto dependencies and en_US.UTF-8.
+    - name: Download the Pionix CLI
       run: |
-        sudo apt-get update
-        sudo apt-get install -y chrpath cpio diffstat gawk lz4 zstd vim tree curl
-        # yocto deps
-        sudo apt-get install -y gawk wget git diffstat unzip texinfo gcc build-essential chrpath socat cpio python3 python3-pip python3-pexpect xz-utils debianutils iputils-ping python3-git python3-jinja2 python3-subunit zstd liblz4-tool file locales libacl1
-        sudo locale-gen en_US.UTF-8
-
-        # Download the Pionix CLI
-        curl -o pionixcli "${{ github.event.inputs.pionix-cloud-domain || 'https://cloud.pionix.com' }}/downloads/pc-cli/pc-cli-linux-x64"
+        curl -fsSL --retry 3 -o pionixcli "$PIONIX_CLOUD_DOMAIN/downloads/pc-cli/pc-cli-linux-x64"
         # check the downloaded file is an executable
         file pionixcli | grep ELF
         chmod +x pionixcli
@@ -178,27 +124,15 @@ jobs:
         (github.event_name == 'push') ||
         (github.event_name == 'pull_request')
       run: |
-        . ${{ env.SOURCEROOT }}/poky/oe-init-build-env
+        . ${{ env.SOURCEROOT }}/openembedded-core/oe-init-build-env
         bitbake belaybox-bundle
-
-    - name: Nexus Repo Publish Belaybox Bundle
-      if: steps.build-belay-box.outcome == 'success'
-      uses: sonatype-nexus-community/nexus-repo-github-action@master
-      with:
-        serverUrl: https://nexus.pionix.net
-        username: ${{ secrets.NEXUS_USER }}
-        password: ${{ secrets.NEXUS_PASSWORD }}
-        format: raw
-        repository: belaybox-bundle
-        coordinates: directory=${{ env.RELEASE_CHANNEL }}
-        assets: filename=belaybox-bundle-raspberrypi4-${{ github.run_number }}-${{ github.run_attempt }}.raucb
-        filename: build/tmp/deploy/images/raspberrypi4/belaybox-bundle-raspberrypi4.raucb
 
     - name: Pionix Cloud Publish Belaybox Bundle
       if: steps.build-belay-box.outcome == 'success'
       env:
         PIONIX_CLOUD_API_KEY: ${{ secrets.PIONIX_CLOUD_API_KEY }}
       run: |
+        : "${PIONIX_CLOUD_API_KEY:?Configure the Cloud bundle upload secret}"
         ./pionixcli bundle upload \
           --edition-id com.pionix.belaybox \
           --version "${{ env.FIRMWARE_VERSION }}" \
@@ -214,37 +148,11 @@ jobs:
           github.event.inputs.select-specific-buildtargets == '')) ||
         (github.event_name == 'push')
       run: |
-        . ${{ env.SOURCEROOT }}/poky/oe-init-build-env
+        . ${{ env.SOURCEROOT }}/openembedded-core/oe-init-build-env
         bitbake belaybox-image
         echo "Testing the image integrity and showing the SHA256 sum of build/tmp/deploy/images/raspberrypi4/belaybox-image-raspberrypi4.wic.bz2"
         bunzip2 -t tmp/deploy/images/raspberrypi4/belaybox-image-raspberrypi4.wic.bz2
         sha256sum tmp/deploy/images/raspberrypi4/belaybox-image-raspberrypi4.wic.bz2
-
-    - name: Nexus Repo Publish Belaybox Image (wic.bz2)
-      if: steps.build-belay-box-image.outcome == 'success'
-      uses: sonatype-nexus-community/nexus-repo-github-action@master
-      with:
-        serverUrl: https://nexus.pionix.net
-        username: ${{ secrets.NEXUS_USER }}
-        password: ${{ secrets.NEXUS_PASSWORD }}
-        format: raw
-        repository: belaybox-image
-        coordinates: directory=${{ env.RELEASE_CHANNEL }}
-        assets: filename=belaybox-image-raspberrypi4-${{ github.run_number }}-${{ github.run_attempt }}.wic.bz2
-        filename: build/tmp/deploy/images/raspberrypi4/belaybox-image-raspberrypi4.wic.bz2
-
-    - name: Nexus Repo Publish Belaybox Image (wic.bmap)
-      if: steps.build-belay-box-image.outcome == 'success'
-      uses: sonatype-nexus-community/nexus-repo-github-action@master
-      with:
-        serverUrl: https://nexus.pionix.net
-        username: ${{ secrets.NEXUS_USER }}
-        password: ${{ secrets.NEXUS_PASSWORD }}
-        format: raw
-        repository: belaybox-image
-        coordinates: directory=${{ env.RELEASE_CHANNEL }}
-        assets: filename=belaybox-image-raspberrypi4-${{ github.run_number }}-${{ github.run_attempt }}.wic.bmap
-        filename: build/tmp/deploy/images/raspberrypi4/belaybox-image-raspberrypi4.wic.bmap
 
     - name: Build belaybox SDK
       id: build-belay-box-sdk
@@ -255,21 +163,8 @@ jobs:
           github.event.inputs.select-specific-buildtargets == '')) ||
         (github.event_name == 'push')
       run: |
-        . ${{ env.SOURCEROOT }}/poky/oe-init-build-env
+        . ${{ env.SOURCEROOT }}/openembedded-core/oe-init-build-env
         bitbake belaybox-image -c populate_sdk
-
-    - name: Nexus Repo Publish Belaybox SDK (Toolchain shell file)
-      if: steps.build-belay-box-sdk.outcome == 'success'
-      uses: sonatype-nexus-community/nexus-repo-github-action@master
-      with:
-        serverUrl: https://nexus.pionix.net
-        username: ${{ secrets.NEXUS_USER }}
-        password: ${{ secrets.NEXUS_PASSWORD }}
-        format: raw
-        repository: belaybox-image
-        coordinates: directory=${{ env.RELEASE_CHANNEL }}
-        assets: filename=poky-glibc-x86_64-belaybox-image-cortexa7t2hf-neon-vfpv4-raspberrypi4-toolchain-4.0.16-${{ github.run_number }}-${{ github.run_attempt }}.sh
-        filename: build/tmp/deploy/sdk/poky-glibc-x86_64-belaybox-image-cortexa7t2hf-neon-vfpv4-raspberrypi4-toolchain-4.0.16.sh
 
     - name: Build umwcharger-bundle
       id: build-umwcharger
@@ -281,27 +176,15 @@ jobs:
         (github.event_name == 'push') ||
         (github.event_name == 'pull_request')
       run: |
-        . ${{ env.SOURCEROOT }}/poky/oe-init-build-env
+        . ${{ env.SOURCEROOT }}/openembedded-core/oe-init-build-env
         bitbake umwcharger-bundle
-
-    - name: Nexus Repo Publish umwcharger-bundle
-      if: steps.build-umwcharger.outcome == 'success'
-      uses: sonatype-nexus-community/nexus-repo-github-action@master
-      with:
-        serverUrl: https://nexus.pionix.net
-        username: ${{ secrets.NEXUS_USER }}
-        password: ${{ secrets.NEXUS_PASSWORD }}
-        format: raw
-        repository: umwcharger-bundle
-        coordinates: directory=${{ env.RELEASE_CHANNEL }}
-        assets: filename=umwcharger-bundle-raspberrypi4-${{ github.run_number }}-${{ github.run_attempt }}.raucb
-        filename: build/tmp/deploy/images/raspberrypi4/umwcharger-bundle-raspberrypi4.raucb
 
     - name: Pionix Cloud Publish Umwcharger Bundle
       if: steps.build-umwcharger.outcome == 'success'
       env:
         PIONIX_CLOUD_API_KEY: ${{ secrets.PIONIX_CLOUD_API_KEY }}
       run: |
+        : "${PIONIX_CLOUD_API_KEY:?Configure the Cloud bundle upload secret}"
         ./pionixcli bundle upload \
           --edition-id com.pionix.umwcharger \
           --version "${{ env.FIRMWARE_VERSION }}" \
@@ -317,110 +200,19 @@ jobs:
           github.event.inputs.select-specific-buildtargets == '')) ||
         (github.event_name == 'push')
       run: |
-        . ${{ env.SOURCEROOT }}/poky/oe-init-build-env
+        . ${{ env.SOURCEROOT }}/openembedded-core/oe-init-build-env
         bitbake umwcharger-image
         echo "Testing the image integrity and showing the SHA256 sum of build/tmp/deploy/images/raspberrypi4/umwcharger-image-raspberrypi4.wic.bz2"
         bunzip2 -t tmp/deploy/images/raspberrypi4/umwcharger-image-raspberrypi4.wic.bz2
         sha256sum tmp/deploy/images/raspberrypi4/umwcharger-image-raspberrypi4.wic.bz2
 
-    - name: Nexus Repo Publish Umwcharger Image (wic.bz2)
-      if: steps.build-umwcharger-image.outcome == 'success'
-      uses: sonatype-nexus-community/nexus-repo-github-action@master
-      with:
-        serverUrl: https://nexus.pionix.net
-        username: ${{ secrets.NEXUS_USER }}
-        password: ${{ secrets.NEXUS_PASSWORD }}
-        format: raw
-        repository: umwcharger-image
-        coordinates: directory=${{ env.RELEASE_CHANNEL }}
-        assets: filename=umwcharger-image-raspberrypi4-${{ github.run_number }}-${{ github.run_attempt }}.wic.bz2
-        filename: build/tmp/deploy/images/raspberrypi4/umwcharger-image-raspberrypi4.wic.bz2
-
-    - name: Nexus Repo Publish Umwcharger Image (wic.bmap)
-      if: steps.build-umwcharger-image.outcome == 'success'
-      uses: sonatype-nexus-community/nexus-repo-github-action@master
-      with:
-        serverUrl: https://nexus.pionix.net
-        username: ${{ secrets.NEXUS_USER }}
-        password: ${{ secrets.NEXUS_PASSWORD }}
-        format: raw
-        repository: umwcharger-image
-        coordinates: directory=${{ env.RELEASE_CHANNEL }}
-        assets: filename=umwcharger-image-raspberrypi4-${{ github.run_number }}-${{ github.run_attempt }}.wic.bmap
-        filename: build/tmp/deploy/images/raspberrypi4/umwcharger-image-raspberrypi4.wic.bmap
-
-    - name: Create temp folder for deployment files for pionix-update.de
-      id: prepare_for_deployment
-      if: inputs.deploy-to-pionix-update-site == 'yes'
-      run: |
-        DEPLOY_DIR=$(mktemp -d -p ${{ runner.temp }})
-        echo "LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE=$DEPLOY_DIR" >> $GITHUB_ENV
-
-    - name: Assemble belaybox deployment files for pionix-update.de
-      id: prepare_deploy_belaybox
-      if: >
-        (steps.build-belay-box.outcome == 'success' ||
-        steps.build-belay-box-image.outcome == 'success' ||
-        steps.build-belay-box-sdk.outcome == 'success') &&
-        inputs.deploy-to-pionix-update-site == 'yes'
-      run: |
-        echo "Assembling belaybox files in: $LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE"
-        cp --dereference build/tmp/deploy/images/raspberrypi4/belaybox-bundle-raspberrypi4.raucb* \
-          "$LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE/belaybox-bundle-raspberrypi4-${{ steps.set-version-info.outputs.version_info }}-${{ github.run_number }}-${{ github.run_attempt }}.raucb"
-        cp --dereference build/tmp/deploy/images/raspberrypi4/belaybox-image-raspberrypi4.wic.bz2* \
-          "$LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE/belaybox-image-raspberrypi4-${{ steps.set-version-info.outputs.version_info }}-${{ github.run_number }}-${{ github.run_attempt }}.wic.bz2"
-        cp --dereference build/tmp/deploy/images/raspberrypi4/belaybox-image-raspberrypi4.wic.bmap* \
-          "$LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE/belaybox-image-raspberrypi4-${{ steps.set-version-info.outputs.version_info }}-${{ github.run_number }}-${{ github.run_attempt }}.wic.bmap"
-        cp --dereference build/tmp/deploy/sdk/poky-glibc-x86_64-belaybox-image-cortexa7t2hf-neon-vfpv4-raspberrypi4-toolchain-4.0.16.sh \
-          "$LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE/poky-glibc-x86_64-belaybox-image-cortexa7t2hf-neon-vfpv4-raspberrypi4-toolchain-4.0.16-${{ steps.set-version-info.outputs.version_info }}-${{ github.run_number }}-${{ github.run_attempt }}.sh"
-
-    - name: Assemble umwcharger deployment files for pionix-update.de
-      id: prepare_deploy_umwcharger
-      if: >
-        (steps.build-umwcharger.outcome == 'success' ||
-        steps.build-umwcharger-image.outcome == 'success') &&
-        inputs.deploy-to-pionix-update-site == 'yes'
-      run: |
-        echo "Assembling umwcharger files in: $LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE"
-        cp --dereference build/tmp/deploy/images/raspberrypi4/umwcharger-bundle-raspberrypi4.raucb* \
-          "$LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE/umwcharger-bundle-raspberrypi4-${{ steps.set-version-info.outputs.version_info }}-${{ github.run_number }}-${{ github.run_attempt }}.raucb"
-        cp --dereference build/tmp/deploy/images/raspberrypi4/umwcharger-image-raspberrypi4.wic.bz2* \
-          "$LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE/umwcharger-image-raspberrypi4-${{ steps.set-version-info.outputs.version_info }}-${{ github.run_number }}-${{ github.run_attempt }}.wic.bz2"
-        cp --dereference build/tmp/deploy/images/raspberrypi4/umwcharger-image-raspberrypi4.wic.bmap* \
-          "$LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE/umwcharger-image-raspberrypi4-${{ steps.set-version-info.outputs.version_info }}-${{ github.run_number }}-${{ github.run_attempt }}.wic.bmap"
-
-    - name: Upload ftp
-      if: >
-        steps.prepare_deploy_belaybox.outcome == 'success' ||
-        steps.prepare_deploy_umwcharger.outcome == 'success'
-      run: |
-        for file in "$LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE"/*; do
-          # Check if it's a regular file (not a directory)
-          if [[ -f "$file" ]]; then
-            echo "Uploading the file: $file"
-            filename=$(basename "$file")
-            curl --fail --show-error -T $file sftp://${{ secrets.FTP_SERVER }}/${{ github.event.inputs.pionix_update_destination_deploy_dir_input }}/$filename --user ${{ secrets.FTP_USERNAME }}:${{ secrets.FTP_PASSWORD }}
-          fi
-        done
-
-    - name: Clean up temporary space used for binary deployment
-      if: inputs.deploy-to-pionix-update-site == 'yes'
-      run: |
-        echo "Cleaning up folder $LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE"
-        rm -rf $LOCAL_DEPLOY_DIR_FOR_PIONIX_UPDATE
-
-    # This is useful for debugging, because the pipeline depends a lot on the runner-setup.
     - name: Build Output Tree
       if: always()
       run: |
-        tree -a build/tmp/deploy
+        if [ -d build/tmp/deploy ]; then tree -a build/tmp/deploy; fi
 
     - name: Check available storage
       if: always()
       run: |
         echo "Checking available storage on runner..."
         df -h
-
-    - name: Clean up SSH key
-      if: always()
-      run: rm -f ~/.ssh/id_ed25519
