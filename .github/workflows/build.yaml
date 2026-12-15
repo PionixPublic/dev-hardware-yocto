@@ -31,9 +31,9 @@ on:
      - '*'
 
 env:
-  BB_NUMBER_THREADS: "5"
-  BB_NUMBER_PARSE_THREADS: "8"
-  PARALLEL_MAKE: "-j 5"
+  BB_NUMBER_THREADS: "16"
+  BB_NUMBER_PARSE_THREADS: "16"
+  PARALLEL_MAKE: "-j 16"
   SOURCEROOT: ${{ github.workspace }}/source
   # bundle manifest version, must match the --version of "pionixcli bundle upload"
   FIRMWARE_VERSION: "${{ github.run_number }}-${{ github.run_attempt }}"
