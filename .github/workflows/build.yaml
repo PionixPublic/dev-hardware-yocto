@@ -150,9 +150,9 @@ jobs:
       run: |
         . ${{ env.SOURCEROOT }}/openembedded-core/oe-init-build-env
         bitbake belaybox-image
-        echo "Testing the image integrity and showing the SHA256 sum of build/tmp/deploy/images/raspberrypi4/belaybox-image-raspberrypi4.wic.bz2"
-        bunzip2 -t tmp/deploy/images/raspberrypi4/belaybox-image-raspberrypi4.wic.bz2
-        sha256sum tmp/deploy/images/raspberrypi4/belaybox-image-raspberrypi4.wic.bz2
+        echo "Testing the image integrity and showing the SHA256 sum of build/tmp/deploy/images/raspberrypi4/belaybox-image-raspberrypi4.rootfs.wic.bz2"
+        bunzip2 -t tmp/deploy/images/raspberrypi4/belaybox-image-raspberrypi4.rootfs.wic.bz2
+        sha256sum tmp/deploy/images/raspberrypi4/belaybox-image-raspberrypi4.rootfs.wic.bz2
 
     - name: Build belaybox SDK
       id: build-belay-box-sdk
@@ -202,9 +202,9 @@ jobs:
       run: |
         . ${{ env.SOURCEROOT }}/openembedded-core/oe-init-build-env
         bitbake umwcharger-image
-        echo "Testing the image integrity and showing the SHA256 sum of build/tmp/deploy/images/raspberrypi4/umwcharger-image-raspberrypi4.wic.bz2"
-        bunzip2 -t tmp/deploy/images/raspberrypi4/umwcharger-image-raspberrypi4.wic.bz2
-        sha256sum tmp/deploy/images/raspberrypi4/umwcharger-image-raspberrypi4.wic.bz2
+        echo "Testing the image integrity and showing the SHA256 sum of build/tmp/deploy/images/raspberrypi4/umwcharger-image-raspberrypi4.rootfs.wic.bz2"
+        bunzip2 -t tmp/deploy/images/raspberrypi4/umwcharger-image-raspberrypi4.rootfs.wic.bz2
+        sha256sum tmp/deploy/images/raspberrypi4/umwcharger-image-raspberrypi4.rootfs.wic.bz2
 
     - name: Build Output Tree
       if: always()
