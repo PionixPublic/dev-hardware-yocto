@@ -3,7 +3,7 @@ active_modules:
     module: PacketSniffer
     config_module:
       device: eth1
-      session_logging_path: ""
+      session_logging_path: /var/log/everest/pcap
     connections:
       evse_manager:
         - implementation_id: evse
@@ -53,7 +53,7 @@ active_modules:
       payment_enable_contract: true
       payment_enable_eim: true
       session_logging: true
-      session_logging_path: /var/everest-logs/session
+      session_logging_path: /var/log/everest/session
       session_logging_xml: false
       logfile_suffix: 5_ISO-2-20-PNC-OCPP21_session_uuid
       switch_3ph1ph_delay_s: 5
@@ -129,8 +129,7 @@ active_modules:
       device: eth1
       tls_negotiation_strategy: ACCEPT_CLIENT_OFFER
       enable_tls_key_logging: true
-      tls_key_logging_path: /var/everest-logs
-      logging_path: /var/everest-logs/logs-iso20
+      tls_key_logging_path: /var/log/everest/tls-keys
       supported_ISO15118_20: true
       supported_ISO15118_2: true
       supported_DIN70121: false
@@ -151,7 +150,7 @@ active_modules:
       DeviceModelDatabasePath: /etc/everest/custom_configs/ocpp-multi-21/db/device_model_storage.db
       EverestDeviceModelDatabasePath: /etc/everest/custom_configs/ocpp-multi-21/db/everest_device_model_storage.db
       CoreDatabasePath: /etc/everest/custom_configs/ocpp-multi-21/db/ocpp2
-      MessageLogPath: /var/everest-logs/logs-ocpp
+      MessageLogPath: /var/log/everest/ocpp
       RequestCompositeScheduleUnit: W
     connections:
       evse_manager:

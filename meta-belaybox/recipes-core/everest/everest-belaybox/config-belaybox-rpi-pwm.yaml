@@ -44,7 +44,7 @@ active_modules:
       payment_enable_contract: false
       payment_enable_eim: true
       session_logging: true
-      session_logging_path: /tmp/logs
+      session_logging_path: /var/log/everest/session
       session_logging_xml: false
       connector_id: 1
     connections:

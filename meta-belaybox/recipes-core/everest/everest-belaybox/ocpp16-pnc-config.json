@@ -9,7 +9,10 @@
         "AllowChargingProfileWithoutStartSchedule": true,
         "UseTPM" : false,
         "VerifyCsmsCommonName" : false,
-        "LogMessagesFormat": ["html","security"]
+        "LogMessagesFormat": ["html","security"],
+        "LogRotation": true,
+        "LogRotationMaximumFileSize": 10485760,
+        "LogRotationMaximumFileCount": 5
     },
     "Core": {
         "AuthorizeRemoteTxRequests": false,
