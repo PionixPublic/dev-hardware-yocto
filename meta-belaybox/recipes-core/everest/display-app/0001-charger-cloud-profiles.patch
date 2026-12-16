@@ -54,10 +54,16 @@ index ec0b432..a301968 100644
                      ),
                    ),
 diff --git a/lib/screens/cloud_info_screen.dart b/lib/screens/cloud_info_screen.dart
-index d8e6029..6a678af 100644
+index d8e6029..38066ae 100644
 --- a/lib/screens/cloud_info_screen.dart
 +++ b/lib/screens/cloud_info_screen.dart
-@@ -130,9 +130,24 @@ Future<void> goToOtpEnrollment(
+@@ -1,3 +1,5 @@
++import 'package:display_app/widgets/keyboard.dart';
++import 'package:virtual_keyboard_multi_language/virtual_keyboard_multi_language.dart';
+ import 'package:display_app/screens/cloud_config_provider.dart';
+ import 'package:display_app/utils/cloud_connector.dart';
+ import 'package:display_app/widgets/buttons.dart';
+@@ -130,9 +132,24 @@ Future<void> goToOtpEnrollment(
    BuildContext context, {
    Future<CloudConnectorState> Function()? readState,
  }) async {
@@ -82,7 +88,7 @@ index d8e6029..6a678af 100644
    while (state == CloudConnectorState.notReady) {
      if (!context.mounted) return;
      if (!await showCloudConnectorNotReadyDialog(context)) return;
-@@ -358,3 +373,95 @@ class _CloudConnectorNotReadyDialogState extends State<CloudConnectorNotReadyDia
+@@ -358,3 +375,172 @@ class _CloudConnectorNotReadyDialogState extends State<CloudConnectorNotReadyDia
      );
    }
  }
@@ -97,7 +103,7 @@ index d8e6029..6a678af 100644
 +
 +class _CloudProfileDialogState extends State<CloudProfileDialog> {
 +  late final String current;
-+  final clouds = <String, String>{'production': 'Production', 'staging': 'Staging', 'sc-main': 'sc-main'};
++  final clouds = <String, String>{'production': 'Production', 'staging': 'Staging'};
 +  late String cloud;
 +  late String method;
 +  bool busy = false;
@@ -111,11 +117,30 @@ index d8e6029..6a678af 100644
 +    } catch (_) {
 +      current = 'production-tpm';
 +    }
-+    final review = CloudConnector.reviewCloud;
-+    if (review != null) clouds[review] = review;
++    loadSaved();
 +    cloud = current.substring(0, current.lastIndexOf('-'));
 +    clouds.putIfAbsent(cloud, () => cloud);
 +    method = current.split('-').last;
++  }
++
++  Future<void> loadSaved() async {
++    try {
++      final names = await CloudConnector.savedEnvironments();
++      if (mounted) setState(() => clouds.addEntries(names.map((s) => MapEntry(s, s))));
++    } catch (_) {
++      if (mounted) setState(() => error = 'Could not load saved environments.');
++    }
++  }
++
++  Future<void> addEnvironment() async {
++    final name = await Navigator.push<String>(context,
++        MaterialPageRoute(builder: (_) => const _EnvironmentEntry()));
++    if (name == null || !mounted) return;
++    setState(() {
++      clouds[name] = name;
++      cloud = name;
++      error = null;
++    });
 +  }
 +
 +  Future<void> select() async {
@@ -152,6 +177,8 @@ index d8e6029..6a678af 100644
 +            ],
 +            onChanged: busy ? null : (v) => setState(() => cloud = v!),
 +          ),
++          TextButton(onPressed: busy ? null : addEnvironment,
++              child: const Text('Add environment')),
 +          DropdownButton<String>(
 +            value: method,
 +            isExpanded: true,
@@ -178,8 +205,64 @@ index d8e6029..6a678af 100644
 +    ),
 +  );
 +}
++
++
++class _EnvironmentEntry extends StatefulWidget {
++  const _EnvironmentEntry();
++
++  @override
++  State<_EnvironmentEntry> createState() => _EnvironmentEntryState();
++}
++
++class _EnvironmentEntryState extends State<_EnvironmentEntry> {
++  final input = TextEditingController();
++
++  @override
++  void dispose() {
++    input.dispose();
++    super.dispose();
++  }
++
++  @override
++  Widget build(BuildContext context) => Scaffold(
++    appBar: AppBar(title: const Text('Add environment')),
++    body: SafeArea(child: Column(children: [
++      Padding(
++        padding: const EdgeInsets.all(12),
++        child: Row(children: [
++          Expanded(child: TextField(
++            readOnly: true,
++            controller: input,
++            decoration: const InputDecoration(
++              labelText: 'Schöneberg environment',
++              helperText: 'Enter sc-main or a review name such as sc-lab-123abc',
++            ),
++          )),
++          ValueListenableBuilder<TextEditingValue>(
++            valueListenable: input,
++            builder: (context, value, _) {
++              final name = value.text.trim().toLowerCase();
++              return ElevatedButton(
++                onPressed: CloudConnector.validEnvironment(name)
++                    ? () => Navigator.pop(context, name) : null,
++                child: const Text('Add'),
++              );
++            },
++          ),
++        ]),
++      ),
++      Expanded(child: LayoutBuilder(builder: (context, size) =>
++          PionixVirtualKeyboard(
++            height: size.maxHeight,
++            textController: input,
++            type: VirtualKeyboardType.Alphanumeric,
++            specialCharacters: true,
++          ))),
++    ])),
++  );
++}
 diff --git a/lib/utils/cloud_connector.dart b/lib/utils/cloud_connector.dart
-index 2b5063b..01060bf 100644
+index 2b5063b..24e489b 100644
 --- a/lib/utils/cloud_connector.dart
 +++ b/lib/utils/cloud_connector.dart
 @@ -65,11 +65,11 @@ class CloudConnectorResponse {
@@ -197,7 +280,7 @@ index 2b5063b..01060bf 100644
    bool get rateLimited => !success && error.startsWith("rate limit exceeded");
  
    /// Parses the output of `cloud-connector ping --format json`, which has no
-@@ -85,8 +85,29 @@ class CloudConnectorResponse {
+@@ -85,8 +85,32 @@ class CloudConnectorResponse {
  }
  
  class CloudConnector {
@@ -205,15 +288,18 @@ index 2b5063b..01060bf 100644
 -      ["est", "enroll", "--otp-code", otp, "--format", "json"];
 +  static const profiles = "/usr/bin/charger-cloud";
 +  static String get profile =>
-+      File("/var/lib/charger-cloud/active").readAsStringSync().trim();
-+  static String? get reviewCloud {
-+    final file = File('/etc/charger-cloud-review');
-+    if (!file.existsSync()) return null;
-+    final value = file.readAsStringSync().trim();
-+    return value.length <= 58 &&
-+            RegExp(r'^sc-[a-z0-9][a-z0-9-]*-[a-f0-9]{6}$').hasMatch(value)
-+        ? value
-+        : null;
++      File("/var/lib/pionix-cloud/active").readAsStringSync().trim();
++  static bool validEnvironment(String name) =>
++      name == 'sc-main' || (name.length <= 58 &&
++          RegExp(r'^sc-[a-z0-9][a-z0-9-]*-[a-f0-9]{6}$').hasMatch(name));
++
++  static Future<Set<String>> savedEnvironments() async {
++    final result = await Process.run(profiles, ['status']);
++    if (result.exitCode != 0) return {};
++    final names = jsonDecode(result.stdout as String)['profiles'] as List;
++    return names.cast<String>()
++        .map((name) => name.substring(0, name.lastIndexOf('-')))
++        .where(validEnvironment).toSet();
 +  }
 +
 +  static String plugin(String name) =>
@@ -229,7 +315,7 @@ index 2b5063b..01060bf 100644
  
    static const List<String> restartArgs = ["restart", cloudConnectorService];
  
-@@ -102,11 +123,11 @@ class CloudConnector {
+@@ -102,11 +126,11 @@ class CloudConnector {
    static const Duration pollInterval = Duration(seconds: 2);
    static const Duration startupTimeout = Duration(seconds: 60);
  
@@ -243,7 +329,7 @@ index 2b5063b..01060bf 100644
    /// the call because of its rate limit.
    static CloudConnectorState? _lastState;
  
-@@ -133,11 +154,11 @@ class CloudConnector {
+@@ -133,11 +157,11 @@ class CloudConnector {
      }
    }
  
@@ -257,7 +343,7 @@ index 2b5063b..01060bf 100644
        final response = CloudConnectorResponse.parse(
            result.stdout as String, result.exitCode);
        if (response.rateLimited) {
-@@ -156,7 +177,7 @@ class CloudConnector {
+@@ -156,7 +180,7 @@ class CloudConnector {
      }
    }
  
@@ -268,10 +354,10 @@ index 2b5063b..01060bf 100644
      if (!await isServiceActive()) return false;
 diff --git a/test/charger_profile_test.dart b/test/charger_profile_test.dart
 new file mode 100644
-index 0000000..72c64fb
+index 0000000..c3a3fd3
 --- /dev/null
 +++ b/test/charger_profile_test.dart
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,44 @@
 +import 'package:display_app/screens/cloud_info_screen.dart';
 +import 'package:display_app/utils/cloud_connector.dart';
 +import 'package:flutter/material.dart';
@@ -287,9 +373,21 @@ index 0000000..72c64fb
 +    tester.view.physicalSize = const Size(800, 480);
 +    tester.view.devicePixelRatio = 1;
 +    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: CloudProfileDialog())));
-+    await tester.tap(find.text('Production'));
++    expect(find.text('sc-main'), findsNothing);
++    await tester.tap(find.text('Add environment'));
 +    await tester.pumpAndSettle();
-+    await tester.tap(find.text('sc-main').last);
++    final field = tester.widget<TextField>(find.byType(TextField));
++    field.controller!.text = 'https://other.invalid';
++    await tester.pump();
++    expect(tester.widget<ElevatedButton>(find.widgetWithText(ElevatedButton, 'Add')).onPressed, isNull);
++    field.controller!.clear();
++    for (final key in ['s', 'c', '?123', '-', 'ABC', 'm', 'a', 'i', 'n']) {
++      await tester.tap(find.text(key));
++      await tester.pumpAndSettle();
++    }
++    expect(field.controller!.text, 'sc-main');
++    await tester.pump();
++    await tester.tap(find.text('Add'));
 +    await tester.pumpAndSettle();
 +    expect(find.text('Switch'), findsOneWidget);
 +    await tester.tap(find.text('TPM-backed OTP'));

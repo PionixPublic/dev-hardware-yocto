@@ -21,6 +21,43 @@ class Profiles(unittest.TestCase):
         cloud.ACTIVE = Path(tmp.name) / 'profiles/active'
         cloud.LEGACY = Path(tmp.name) / 'legacy'
         cloud.RUN = Path(tmp.name) / 'run'
+        cloud.OLD_STATE = Path(tmp.name) / 'charger-cloud'
+        cloud.REVIEW = Path(tmp.name) / 'review'
+        cloud.load_profiles()
+        self.assertEqual(set(cloud.CLOUDS), {'production', 'staging'})
+        (cloud.ACTIVE.parent / 'sc-main-tpm').mkdir(parents=True)
+        cloud.load_profiles()
+
+    def test_custom_switch_persists_after_prepare(self):
+        env = 'sc-lab-123def'
+        with patch.object(cloud, 'control'), patch.object(cloud, 'ready'):
+            cloud.switch(env + '-software')
+        cloud.load_profiles()
+        self.assertEqual(cloud.selected(), env + '-software')
+        self.assertIn(env + '-tpm', cloud.PROFILES)
+        self.assertEqual(cloud.CLOUDS['sc-main'][0], 'sc-main.schoneberg.pionix.net')
+
+    def test_saved_environments_are_scoped(self):
+        for name in ('sc-lab-123def-est', 'sc-lab-abcdef.example.com-est'):
+            (cloud.ACTIVE.parent / name).mkdir()
+        cloud.atomic(cloud.ACTIVE, 'production-tpm')
+        cloud.load_profiles()
+        self.assertEqual(set(cloud.CLOUDS), {'production', 'staging', 'sc-main', 'sc-lab-123def'})
+        with patch.object(cloud, 'control') as service:
+            with self.assertRaises(ValueError):
+                cloud.switch('sc-lab-abcdef.example.com-est')
+            service.assert_not_called()
+
+    def test_state_rename(self):
+        cloud.ACTIVE = cloud.ACTIVE.parent.parent / 'pionix-cloud/active'
+        cloud.atomic(cloud.OLD_STATE / 'active', 'sc-main-tpm')
+        cloud.atomic(cloud.OLD_STATE / 'sc-main-tpm/certs/client.crt', 'existing')
+        cloud.migrate_state()
+        cloud.migrate_state()
+        cloud.load_profiles()
+        state = cloud.render(cloud.selected())[1]
+        self.assertEqual((state / 'certs/client.crt').read_text(), 'existing')
+        self.assertFalse(cloud.OLD_STATE.exists())
 
     def test_review_name_is_scoped(self):
         name = 'sc-lab-123def'
@@ -28,7 +65,7 @@ class Profiles(unittest.TestCase):
             name + '.schoneberg.pionix.net',
             name + '-mqtt.schoneberg.pionix.net:443',
             name + '-est.schoneberg.pionix.net:443'))
-        for invalid in ('sc-main', 'sc-lab-abcdef.example.com', 'sc-lab-12345678', '../bad'):
+        for invalid in ('sc-other', 'sc-lab-abcdef.example.com', 'sc-lab-12345678', '../bad'):
             with self.assertRaises(ValueError):
                 cloud.review_hosts(invalid)
 

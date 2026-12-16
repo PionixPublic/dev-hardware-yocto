@@ -14,7 +14,8 @@ import time
 import yaml
 
 TEMPLATE = Path('/opt/cloud-connector/cloud-connector.yaml')
-ACTIVE = Path('/var/lib/charger-cloud/active')
+OLD_STATE = Path('/var/lib/charger-cloud')
+ACTIVE = Path('/var/lib/pionix-cloud/active')
 RUN = Path('/run/charger-cloud')
 LEGACY = Path('/var/lib/cloud-connector')
 CONNECTOR = '/usr/bin/cloud-connector'
@@ -22,33 +23,48 @@ CONNECTOR = '/usr/bin/cloud-connector'
 CLOUDS = {
     'production': ('cloud.pionix.com', 'mqtt.cloud.pionix.com:8883', 'est.cloud.pionix.com:8443'),
     'staging': ('cloud.staging.pionix.com', 'mqtt.cloud.staging.pionix.com:8883', 'est.cloud.staging.pionix.com:8443'),
-    'sc-main': ('sc-main.schoneberg.pionix.net', 'sc-main-mqtt.schoneberg.pionix.net:443', 'sc-main-est.schoneberg.pionix.net:443'),
 }
 REVIEW = Path('/etc/charger-cloud-review')
 
 
 def review_hosts(name):
-    if not re.fullmatch(r'sc-[a-z0-9][a-z0-9-]*-[a-f0-9]{6}', name) or len(name) > 58:
-        raise ValueError('Expected a review environment name, including sc- and six hex digits')
+    if len(name) > 58 or (name != 'sc-main' and not re.fullmatch(
+            r'sc-[a-z0-9][a-z0-9-]*-[a-f0-9]{6}', name)):
+        raise ValueError('Expected sc-main or a Schöneberg review label')
     domain = '.schoneberg.pionix.net'
     return name + domain, name + '-mqtt' + domain + ':443', name + '-est' + domain + ':443'
 
 
-# Keep an active review profile recoverable when its selector file changes.
-# Never reuse the previous review's state for another hostname.
-for source in (REVIEW, ACTIVE):
-    if source.is_file():
-        review = source.read_text().strip()
-        if source == ACTIVE:
-            review = review.rsplit('-', 1)[0]
-            if review in CLOUDS:
-                continue
+DEFAULTS = CLOUDS.copy()
+MODES = ('tpm', 'software', 'est')
+PROFILES = {}
+
+
+def load_profiles():
+    CLOUDS.clear()
+    CLOUDS.update(DEFAULTS)
+    base = ACTIVE.parent
+    names = set()
+    for path in base.glob('sc-*-*'):
+        env, _, mode = path.name.rpartition('-')
+        if mode in MODES and path.is_dir() and not path.is_symlink():
+            names.add(env)
+    if REVIEW.is_file():
+        names.add(REVIEW.read_text().strip())
+    if (base / 'active').is_file():
+        names.add((base / 'active').read_text().strip().rsplit('-', 1)[0])
+    for name in sorted(names - DEFAULTS.keys()):
         try:
-            CLOUDS[review] = review_hosts(review)
+            CLOUDS[name] = review_hosts(name)
         except ValueError:
             print('Invalid review environment ignored', file=sys.stderr)
+    PROFILES.clear()
+    PROFILES.update({f'{env}-{mode}': (env, mode) for env in CLOUDS for mode in MODES})
 
-PROFILES = {f'{env}-{mode}': (env, mode) for env in CLOUDS for mode in ('tpm', 'software', 'est')}
+
+def migrate_state():
+    if OLD_STATE.exists() and not ACTIVE.parent.exists():
+        OLD_STATE.rename(ACTIVE.parent)
 
 
 def atomic(path, text, gid=None):
@@ -151,7 +167,11 @@ def ready(name):
 
 def switch(name):
     if name not in PROFILES:
-        raise ValueError('Unknown cloud profile')
+        env, _, mode = name.rpartition('-')
+        if mode not in MODES:
+            raise ValueError('Unknown cloud profile')
+        CLOUDS[env] = review_hosts(env)
+        PROFILES[name] = (env, mode)
     previous = selected()
     if PROFILES[name][1] == 'tpm' and not Path('/dev/tpmrm0').exists():
         raise RuntimeError('TPM unavailable')
@@ -196,10 +216,14 @@ def main(args):
     RUN.mkdir(exist_ok=True)
     if args == ['prepare']:
         # ExecStartPre runs while the switch holds the lock.
+        migrate_state()
+        load_profiles()
         prepare()
         return
     with (RUN / 'lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        migrate_state()
+        load_profiles()
         if len(args) == 2 and args[0] == 'switch':
             switch(args[1])
         elif len(args) == 2 and args[0] == 'enroll':
