@@ -11,11 +11,12 @@ updating those pins, check the plugin schemas and the ARM64 manifests together.
    TPM, trusted EK certificate, network connectivity and correct time. For a
    board without a TPM, select **Software-backed OTP** explicitly. Its client
    key is stored on disk and the cloud records the software trust tier.
-2. In the display's cloud settings choose **sc-main** and **TPM-backed OTP**.
-   For an isolated PR deployment, put its hostname label (for example
-   `sc-lab-123abc`, without the domain) in `/etc/charger-cloud-review` and
-   reopen settings to select it. Only Schöneberg review hostnames with a
-   six-digit hexadecimal suffix are accepted. Each review gets its own state.
+2. Open cloud settings. Production and Staging are available by default.
+   Choose **Add environment** and enter `sc-main` or the Schöneberg review
+   label (for example `sc-lab-123abc`, without the domain). Use **?123** for
+   the hyphen and **ABC** to return to letters. Tap **Add**, choose
+   **TPM-backed OTP**, then **Switch**. Previously used environments
+   appear in the picker. Each environment has its own credentials.
    Changing profiles stops the old connector and disconnects its remote SSH
    sessions. Use the independent rig console for testing.
 3. In the same cloud, enable `pki-otp-charger-enrollment` for the test
@@ -42,10 +43,11 @@ updating those pins, check the plugin schemas and the ARM64 manifests together.
    Run the local profile tests with `python3 -B -m unittest discover tests`
    (PyYAML required).
 
-Each environment (production, staging, sc-main) has separate TPM, software PKI
+Each environment has separate TPM, software PKI
 and legacy EST profiles. Only one plugin runs at a time. Production EST continues to use
-`/var/lib/cloud-connector`. Other profiles use `/var/lib/charger-cloud/<profile>`.
-On first start an existing production client certificate selects EST, otherwise
+`/var/lib/cloud-connector`. Other profiles use `/var/lib/pionix-cloud/<profile>`.
+On upgrade, the helper renames the previous `/var/lib/charger-cloud` directory
+if the new location does not exist. On first start an existing production client certificate selects EST, otherwise
 the default is production TPM. There is no automatic fallback after TPM failure.
 A successful switch checks local daemon configuration, not cloud reachability.
 The test selector permits explicit legacy access. It cannot enforce cloud policy.
