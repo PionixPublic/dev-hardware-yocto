@@ -87,3 +87,20 @@ checks are in `common/src/enrollment/cloud/client.rs`.
 Test a copied old key, replay, competing grants, wrong company, wrong EK, lost
 commit response, expired LDevID, broker restart, old firmware, and an already
 connected EST client. Confirm history, permissions and topic routing survive.
+
+## Headless CM4 bench
+
+Check the wiring before testing an update. The uMWCharger overlay expects its
+SLB9670 on SPI1 CE0. The CM4 bench with the LetsTrust add-on uses SPI0 CE1.
+For this bench only, keep its original `letstrust-tpm.dtbo` available in the
+boot overlays and select `dtoverlay=letstrust-tpm` in place of
+`dtoverlay=tpm-slb9670` for the trial boot. Enabling both overlays can leave
+the real TPM at `/dev/tpmrm1` when the other probe times out. Verify
+`/dev/tpmrm0` and check the kernel log before enrolling.
+
+Without a connected display, Flutter can fail to initialize DRM and the
+health gate will leave the old slot as the fallback. On the headless bench,
+adding `video=HDMI-A-1:800x480@60D` to the trial slot's kernel command line
+enabled Flutter. Let the normal health check run and confirm the committed
+slot with a normal reboot. These boot settings are specific to the fixture
+and may need to be reapplied after installing a bundle.

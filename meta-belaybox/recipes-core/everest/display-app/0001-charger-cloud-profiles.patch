@@ -57,7 +57,7 @@ diff --git a/lib/screens/cloud_info_screen.dart b/lib/screens/cloud_info_screen.
 index d8e6029..6a678af 100644
 --- a/lib/screens/cloud_info_screen.dart
 +++ b/lib/screens/cloud_info_screen.dart
-@@ -130,6 +130,14 @@ Future<void> goToOtpEnrollment(
+@@ -130,9 +130,24 @@ Future<void> goToOtpEnrollment(
    BuildContext context, {
    Future<CloudConnectorState> Function()? readState,
  }) async {
@@ -72,7 +72,17 @@ index d8e6029..6a678af 100644
    final query = readState ?? CloudConnector.state;
    const route = AppRoutes.simpleCloudConfigScreen;
    var state = await query();
-@@ -358,3 +366,95 @@ class _CloudConnectorNotReadyDialogState extends State<CloudConnectorNotReadyDia
++  // The daemon can answer status before its enrollment plugin is ready.
++  // Retry once after a profile switch, leaving room for the rate-limited OTP.
++  if (readState == null && state == CloudConnectorState.notReady) {
++    await Future.delayed(CloudConnector.pollInterval);
++    if (!context.mounted) return;
++    state = await query();
++  }
+   while (state == CloudConnectorState.notReady) {
+     if (!context.mounted) return;
+     if (!await showCloudConnectorNotReadyDialog(context)) return;
+@@ -358,3 +373,95 @@ class _CloudConnectorNotReadyDialogState extends State<CloudConnectorNotReadyDia
      );
    }
  }

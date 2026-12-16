@@ -88,18 +88,22 @@ updates like any other.
 2. Check the charger. Note which slot is booted, and that both are healthy if possible:
    ```
    rauc status
-   cat /etc/everest/everest_environment.env   # active config, re-check it afterwards
+   cat /etc/everest/everest_environment.env   # record the old selection for rollback
    ```
    On kirkstone, do **not** run the old `check_system_health.sh` by hand: it runs `dosfsck` on
    `/boot`.
 3. Copy the bundle over and install it. `--ignore-compatible` is needed because of the
    `Belaybox` → `uMWCharger` switch:
    ```
-   scp umwcharger-bundle-raspberrypi4-64.raucb root@<charger>:/var/tmp/   # on the large overlay partition
-   ssh root@<charger>
+   # Replace CHARGER_IP with the address of the uMWCharger.
+   # Check available space first. On v1.0.2 /var/tmp is on tmpfs.
+   ssh root@CHARGER_IP df -h /var/tmp
+   scp umwcharger-bundle-raspberrypi4-64.raucb root@CHARGER_IP:/var/tmp/
+   ssh root@CHARGER_IP
    rauc install --ignore-compatible /var/tmp/umwcharger-bundle-raspberrypi4-64.raucb
    rm /var/tmp/umwcharger-bundle-raspberrypi4-64.raucb
-   tryboot
+   # Only if still on the old slot after a successful install.
+   test -s /boot/tryboot.txt && reboot '0 tryboot'
    ```
    The bundle replaces the old RAUC backend during the install, so the new kernel lands in the
    right boot partition. The kirkstone EVerest may reboot into the new slot by itself right
