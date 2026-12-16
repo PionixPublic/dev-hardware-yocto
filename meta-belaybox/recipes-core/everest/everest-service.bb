@@ -11,7 +11,6 @@ FILESEXTRAPATHS:prepend := "${THISDIR}/${PN}:"
 SRC_URI = "file://everest.service \
            file://10-belaybox.conf \
            file://10-umwcharger.conf \
-           file://everest-umwcharger-env.sh \
            "
 
 S = "${WORKDIR}"
@@ -24,16 +23,13 @@ do_install() {
     install -m 0644 ${WORKDIR}/everest.service ${D}${systemd_system_unitdir}
     install -m 0644 ${WORKDIR}/10-belaybox.conf ${D}${systemd_system_unitdir}/everest.service.d/
     install -m 0644 ${WORKDIR}/10-umwcharger.conf ${D}${systemd_system_unitdir}/everest.service.d/
-    install -d ${D}${libexecdir}
-    install -m 0755 ${WORKDIR}/everest-umwcharger-env.sh ${D}${libexecdir}/
     # pionix-control addresses the unit by its upstream name
     ln -s everest.service ${D}${systemd_system_unitdir}/everest-control.service
 
     install -d ${D}${sysconfdir}/everest
     ln -s -r ${D}/usr ${D}${sysconfdir}/everest/selected-everest
-    # uMWCharger default when everest_environment.env does not select a config
     # (on Belaybox, everest-belaybox ships everest.yaml)
-    ln -s custom_configs/1_CCS_DIN_SPEC_70121-offline.yaml ${D}${sysconfdir}/everest/everest.yaml
+    ln -s ${datadir}/pionix-control/profiles/1_CCS_DIN_SPEC_70121-offline.yaml ${D}${sysconfdir}/everest/everest.yaml
 }
 
 PACKAGES = "${PN}-belaybox ${PN}-umwcharger ${PN}"
@@ -50,9 +46,8 @@ RCONFLICTS:${PN}-belaybox = "${PN}-umwcharger"
 FILES:${PN}-umwcharger = "${systemd_system_unitdir}/everest.service.d/10-umwcharger.conf \
                           ${systemd_system_unitdir}/everest-control.service \
                           ${sysconfdir}/everest/everest.yaml \
-                          ${libexecdir}/everest-umwcharger-env.sh \
                           "
-RDEPENDS:${PN}-umwcharger = "${PN} sed"
+RDEPENDS:${PN}-umwcharger = "${PN}"
 RCONFLICTS:${PN}-umwcharger = "${PN}-belaybox everest-belaybox"
 
 SYSTEMD_PACKAGES = "${PN}"

@@ -141,13 +141,22 @@ active_modules:
       security:
         - module_id: evse_security
           implementation_id: main
+  ocpp_api:
+    module: ocpp_consumer_API
+    config_module:
+      cfg_communication_check_to_s: 0
+    connections:
+      ocpp:
+        - module_id: ocpp
+          implementation_id: ocpp_generic
+      data_transfer:
+        - module_id: ocpp
+          implementation_id: data_transfer
   ocpp:
     module: OCPPmulti
     config_module:
       Mode: Only2
-      # OCPP 2.1 (2.0.1 offered as fallback) configured through the device model component configs:
-      # standardized/ is the shipped set, custom/ holds the components adapted for this charge point.
-      DeviceModelConfigPath: /etc/everest/custom_configs/ocpp-multi-21/component_config
+      # Use the component configs installed by EVerest.
       DeviceModelDatabasePath: /etc/everest/custom_configs/ocpp-multi-21/db/device_model_storage.db
       EverestDeviceModelDatabasePath: /etc/everest/custom_configs/ocpp-multi-21/db/everest_device_model_storage.db
       CoreDatabasePath: /etc/everest/custom_configs/ocpp-multi-21/db/ocpp2

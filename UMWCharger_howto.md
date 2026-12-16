@@ -16,11 +16,40 @@ are in `/usr/lib/systemd/system/everest.service.d/10-umwcharger.conf`
 (`systemctl cat everest.service`). `everest-control.service`, the upstream pionix-control name,
 is an alias of `everest.service`.
 
-The active config is `EVEREST_CONFIG` in `/etc/everest/everest_environment.env`. pionix-control
-writes it. Custom configs go into `/etc/everest/custom_configs`.
+## Persistent configuration
 
-`/etc` and `/var` are overlays on a separate partition, so changes there survive updates and
-apply to both slots.
+On first boot the manager seeds the default DIN profile from
+`/usr/share/pionix-control/profiles` into `/var/lib/everest-config/manager.db`.
+pionix-control loads the other shipped profiles through the management API.
+The `profiles-seeded` marker prevents later restarts from restoring deleted
+profiles. Keep it with the database. Changes to the shipped YAML do not
+overwrite configured slots on subsequent updates.
+
+Old custom YAML and the legacy selection in /etc are left untouched for
+rollback. They are not imported. Review custom configurations against the
+current module manifests before manually loading them into a new slot.
+
+Use Control on the display to select a slot. The service marks it for boot
+and restarts EVerest. For cloud tests on an idle lab charger, choose a
+non-production connector profile. Check the management console can list slots,
+duplicate one, change a parameter on the copy, mark it for boot and restart.
+Verify that the display reports the same slot after restart. Select profile 5
+to test OCPP device model reads and allowed writes through ocpp_api. The OCPP
+device model has separate storage from the manager database.
+
+To inspect the CSMS address in the OCPP Device Model console, add component
+`NetworkConfiguration`, component instance `1`, variable `OcppCsmsUrl`,
+attribute `Actual`. Leave the other address fields blank. Use the slot listed
+first in `OCPPCommCtrlr.NetworkConfigurationPriority` if it differs from 1.
+The connector blocks cloud writes to network and security settings. Provision
+the slot locally with the CSMS base URL (omit the station ID, which EVerest
+appends), matching security profile and credentials. Check that the CSMS accepts
+the station identity and returns an accepted BootNotification after reconnect.
+
+The manager exposes read/write lifecycle and configuration APIs on local MQTT.
+Only trusted software should have broker access. The production connector
+profile disables the cloud management and OCPP capabilities. Switching clouds
+does not isolate or reset the charger's module settings.
 
 ## Run a development build of EVerest
 
@@ -68,18 +97,22 @@ updates like any other.
 2. Check the charger. Note which slot is booted, and that both are healthy if possible:
    ```
    rauc status
-   cat /etc/everest/everest_environment.env   # active config, re-check it afterwards
+   cat /etc/everest/everest_environment.env   # record the old selection for rollback
    ```
    On kirkstone, do **not** run the old `check_system_health.sh` by hand: it runs `dosfsck` on
    `/boot`.
 3. Copy the bundle over and install it. `--ignore-compatible` is needed because of the
    `Belaybox` → `uMWCharger` switch:
    ```
-   scp umwcharger-bundle-raspberrypi4-64.raucb root@<charger>:/var/tmp/   # on the large overlay partition
-   ssh root@<charger>
+   # Replace CHARGER_IP with the address of the uMWCharger.
+   # Check available space first. On v1.0.2 /var/tmp is on tmpfs.
+   ssh root@CHARGER_IP df -h /var/tmp
+   scp umwcharger-bundle-raspberrypi4-64.raucb root@CHARGER_IP:/var/tmp/
+   ssh root@CHARGER_IP
    rauc install --ignore-compatible /var/tmp/umwcharger-bundle-raspberrypi4-64.raucb
    rm /var/tmp/umwcharger-bundle-raspberrypi4-64.raucb
-   tryboot
+   # Only if still on the old slot after a successful install.
+   test -s /boot/tryboot.txt && reboot '0 tryboot'
    ```
    The bundle replaces the old RAUC backend during the install, so the new kernel lands in the
    right boot partition. The kirkstone EVerest may reboot into the new slot by itself right
@@ -88,7 +121,7 @@ updates like any other.
    `rauc-commit` to mark the slot good (see above). `rauc status` must now show
    `Compatible: uMWCharger`. The old slot stays as the fallback until the next update.
 5. Enroll the charger with a one-time code from the Pionix Cloud, via the enrollment dialog on
-   the display or `cloud-connector est enroll --otp-code <CODE>`.
+   the display. Choose the matching [cloud and enrollment method](TPM-enrollment.md).
 6. Until its first cloud OTA, the charger reports its version but no edition to the cloud.
    That is expected after a manual install.
 

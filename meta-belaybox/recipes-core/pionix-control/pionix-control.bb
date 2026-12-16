@@ -1,9 +1,15 @@
 LICENSE = "Apache-2.0"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/Apache-2.0;md5=89aea4e17d99a7cacdbeed46a0096b10"
 
-FILESEXTRAPATHS:prepend := "${THISDIR}/${PN}:"
+FILESEXTRAPATHS:prepend := "${EVEREST_CORE_PATH}/applications/utils/everest-management-api-cli/src/everest_management_api_cli:${THISDIR}/${PN}:"
 
 SRC_URI = "git://git@github.com/PionixPublic/pionix-control.git;branch=main;protocol=https \
+           file://0002-use-management-slots.patch \
+           file://slots.py \
+           file://session.py \
+           file://mqtt_rpc.py \
+           file://configuration_api.py \
+           file://lifecycle_api.py \
            file://charger_info.yaml \
            file://everest_configs.yaml \
            file://custom_configs \
@@ -57,6 +63,13 @@ SYSTEMD_PACKAGES = "${PN}"
 SYSTEMD_SERVICE:${PN} += "pionix-control.service"
 SYSTEMD_SERVICE:${PN} += "everest-setup.service"
 
+# Use the client from exactly the same EVerest checkout as the manager.
+do_configure:prepend() {
+    for module in slots session mqtt_rpc configuration_api lifecycle_api; do
+        install -m 0644 ${WORKDIR}/$module.py ${S}/src/pionix_control/
+    done
+}
+
 do_install:append() {
     install -d ${D}${systemd_system_unitdir}
     install -d ${D}${sysconfdir}
@@ -66,12 +79,14 @@ do_install:append() {
     install -m 0644 ${WORKDIR}/everest-setup.service ${D}${systemd_system_unitdir}
     install -m 0644 ${WORKDIR}/charger_info.yaml ${D}${sysconfdir}/everest
     install -m 0644 ${WORKDIR}/everest_configs.yaml ${D}${sysconfdir}/everest
-    install -m 0644 ${WORKDIR}/custom_configs/* ${D}${sysconfdir}/everest/custom_configs/
+    install -d ${D}${datadir}/pionix-control/profiles
+    install -m 0644 ${WORKDIR}/custom_configs/*.yaml ${D}${datadir}/pionix-control/profiles/
     install -m 0644 ${WORKDIR}/setup.yaml ${D}${sysconfdir}/everest
     install -m 0644 ${WORKDIR}/setup-settings.yaml ${D}${sysconfdir}/everest
 }
 
-FILES:${PN} += "${systemd_system_unitdir}/pionix-control.service \
+FILES:${PN} += "${datadir}/pionix-control/profiles \
+                ${systemd_system_unitdir}/pionix-control.service \
                 ${systemd_system_unitdir}/everest-setup.service \
                 ${sysconfdir}/everest/* \
                "

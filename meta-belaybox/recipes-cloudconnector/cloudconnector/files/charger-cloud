@@ -1,0 +1,324 @@
+#!/usr/bin/python3
+"""Select a charger cloud and credential owner without moving private keys."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+import yaml
+
+TEMPLATE = Path('/opt/cloud-connector/cloud-connector.yaml')
+OLD_STATE = Path('/var/lib/charger-cloud')
+ACTIVE = Path('/var/lib/pionix-cloud/active')
+RUN = Path('/run/charger-cloud')
+LEGACY = Path('/var/lib/cloud-connector')
+CONNECTOR = '/usr/bin/cloud-connector'
+# HTTPS host, MQTT endpoint, EST endpoint
+CLOUDS = {
+    'production': ('cloud.pionix.com', 'mqtt.cloud.pionix.com:8883', 'est.cloud.pionix.com:8443'),
+    'staging': ('cloud.staging.pionix.com', 'mqtt.cloud.staging.pionix.com:8883', 'est.cloud.staging.pionix.com:8443'),
+}
+REVIEW = Path('/etc/charger-cloud-review')
+
+
+BELAYBOX_CONFIG = Path('/etc/everest/everest-rpi.yaml')
+UMW_CONFIGS = Path('/etc/everest/everest_configs.yaml')
+
+
+def review_hosts(name):
+    if len(name) > 58 or (name != 'sc-main' and not re.fullmatch(
+            r'sc-[a-z0-9][a-z0-9-]*-[a-f0-9]{6}', name)):
+        raise ValueError('Expected sc-main or a Schöneberg review label')
+    domain = '.schoneberg.pionix.net'
+    return name + domain, name + '-mqtt' + domain + ':443', name + '-est' + domain + ':443'
+
+
+DEFAULTS = CLOUDS.copy()
+MODES = ('tpm', 'software', 'est', 'station')
+PROFILES = {}
+
+
+def load_profiles():
+    CLOUDS.clear()
+    CLOUDS.update(DEFAULTS)
+    base = ACTIVE.parent
+    names = set()
+    for path in base.glob('sc-*-*'):
+        env, _, mode = path.name.rpartition('-')
+        if mode in MODES and path.is_dir() and not path.is_symlink():
+            names.add(env)
+    if REVIEW.is_file():
+        names.add(REVIEW.read_text().strip())
+    if (base / 'active').is_file():
+        names.add((base / 'active').read_text().strip().rsplit('-', 1)[0])
+    for name in sorted(names - DEFAULTS.keys()):
+        try:
+            CLOUDS[name] = review_hosts(name)
+        except ValueError:
+            print('Invalid review environment ignored', file=sys.stderr)
+    PROFILES.clear()
+    PROFILES.update({f'{env}-{mode}': (env, mode) for env in CLOUDS for mode in MODES})
+
+
+def migrate_state():
+    if OLD_STATE.exists() and not ACTIVE.parent.exists():
+        OLD_STATE.rename(ACTIVE.parent)
+
+
+def atomic(path, text, gid=None):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile('w', dir=path.parent, delete=False) as out:
+        try:
+            if gid is not None:
+                os.fchown(out.fileno(), 0, gid)
+                os.fchmod(out.fileno(), 0o640)
+            out.write(text)
+            out.flush()
+            os.fsync(out.fileno())
+            os.replace(out.name, path)
+        finally:
+            Path(out.name).unlink(missing_ok=True)
+
+
+def selected():
+    if ACTIVE.exists():
+        name = ACTIVE.read_text().strip()
+        if name not in PROFILES:
+            raise ValueError('Invalid saved cloud profile')
+        return name
+    # Existing EST devices keep their connection on upgrade.
+    if (LEGACY / 'certs/client.crt').exists():
+        return 'production-est'
+    # Never infer a missing TPM from a transient initialization failure.
+    return 'production-tpm'
+
+
+def render(name):
+    env, mode = PROFILES[name]
+    host, mqtt, est = CLOUDS[env]
+    state = LEGACY if name == 'production-est' else ACTIVE.parent / name
+    config = yaml.safe_load(TEMPLATE.read_text())
+    cc = config['cloud_connector']
+    cc['database']['directory'] = str(state)
+    cloud = cc['mqtt']['cloud']
+    cloud['address'] = mqtt
+    creds = cloud['tls']['client_credentials']
+    creds['directory'] = str(state / 'certs')
+    libs = cc['plugins']['libraries']
+    plugins = {item['id']: item for item in libs}
+    if mode in ('est', 'software'):
+        creds['key'] = {'type': 'file', 'file': 'client.key'}
+    if mode == 'est':
+        plugins['est-enrollment']['config']['hostname'] = est
+        owner = 'est-enrollment'
+    else:
+        pki = plugins['pki-enrollment']['config']
+        pki['backend_url'] = 'https://' + host
+        if mode == 'station':
+            pki.update(station_url='ws://192.168.60.1:8099/ws',
+                       idevid_cert=str(state / 'certs/idevid.crt'),
+                       production_run_ca=str(state / 'certs/run-ca.crt'))
+        if mode == 'software':
+            pki['trust_tier'] = 'software-device'
+            del pki['tpm_tcti']
+        owner = 'pki-enrollment'
+    everest = plugins['everest-api']['config']['everest']
+    # The plugin calls the EvseManager eventlog.csv root ocpp_session_log_path.
+    # PacketSniffer follows the session's logging path on the uMWCharger only.
+    if UMW_CONFIGS.is_file():
+        everest['ocpp_session_log_path'] = '/var/everest-logs/session'
+        everest['packet_capture_path'] = '/var/everest-logs/session'
+    elif BELAYBOX_CONFIG.is_file():
+        everest['ocpp_session_log_path'] = '/tmp/logs'
+    if UMW_CONFIGS.is_file():
+        lab = env != 'production'
+        plugins['everest-api']['config']['everest']['capabilities'] = {
+            'everest_management_api': lab,
+            'everest_config_switching': lab,
+            'everest_config_write': lab,
+            'everest_lifecycle_control': lab,
+            'ocpp_device_model': lab,
+            'ocpp_device_model_write': lab,
+            'yaml_config_editing': False,
+        }
+    plugins[owner]['enabled'] = True
+    libs.remove(plugins['est-enrollment' if mode != 'est' else 'pki-enrollment'])
+    plugins['remote-ssh']['config']['relay_identity_key'] = str(state / 'remote-ssh/relay_key')
+    return config, state
+
+
+def prepare():
+    name = selected()
+    config, state = render(name)
+    user = pwd.getpwnam('cloud-connector')
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chown(state, user.pw_uid, user.pw_gid, follow_symlinks=False)
+    schema = RUN / 'cloud-connector.schema.json'
+    if not schema.is_symlink():
+        schema.symlink_to(TEMPLATE.with_suffix('.schema.json'))
+    atomic(RUN / 'connector.yaml', yaml.safe_dump(config, sort_keys=False), user.pw_gid)
+    if not ACTIVE.exists():
+        atomic(ACTIVE, name)
+
+
+def control(action):
+    subprocess.run(['systemctl', action, 'cloud-connector.service'], check=True, timeout=100)
+
+
+def ready(name):
+    _, state = render(name)
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        try:
+            data = subprocess.check_output([CONNECTOR, 'status', '--format', 'json'], timeout=3)
+            status = json.loads(data)
+            cc = status['config']['cloud_connector']
+            env, mode = PROFILES[name]
+            expected_key = 'tpm' if mode in ('tpm', 'station') else 'file'
+            cloud = cc['mqtt']['cloud']
+            if (status['running'] and cc['database']['directory'] == str(state)
+                    and cloud['address'] == CLOUDS[env][1]
+                    and cloud['tls']['client_credentials']['key']['type'] == expected_key):
+                return
+        except (KeyError, TypeError, ValueError, subprocess.SubprocessError):
+            pass
+        time.sleep(0.5)
+    raise RuntimeError('Connector did not start with the requested profile')
+
+
+def switch(name):
+    if name not in PROFILES:
+        env, _, mode = name.rpartition('-')
+        if mode not in MODES:
+            raise ValueError('Unknown cloud profile')
+        CLOUDS[env] = review_hosts(env)
+        PROFILES[name] = (env, mode)
+    previous = selected()
+    if PROFILES[name][1] in ('tpm', 'station') and not Path('/dev/tpmrm0').exists():
+        raise RuntimeError('TPM unavailable')
+    if name == previous:
+        return
+    control('stop')
+    try:
+        atomic(ACTIVE, name)
+        control('start')
+        ready(name)
+    except Exception:
+        control('stop')
+        atomic(ACTIVE, previous)
+        control('start')
+        raise
+
+
+def enroll(name):
+    if name != selected():
+        raise ValueError('Cloud changed, reopen enrollment')
+    if PROFILES[name][1] == 'station':
+        raise ValueError('Station enrollment does not accept an OTP')
+    code = sys.stdin.readline(11).rstrip('\n')
+    if not re.fullmatch(r'[A-Za-z0-9]{4}-[A-Za-z0-9]{4}', code):
+        raise ValueError('Invalid OTP')
+    ready(name)
+    pki = PROFILES[name][1] != 'est'
+    command = [CONNECTOR, 'enrollment', 'enroll-otp'] if pki else [CONNECTOR, 'est', 'enroll']
+    # Older connector images only take the code in argv. Detect support before
+    # submitting a one-time code and never retry it with a different method.
+    help_text = subprocess.check_output([*command, '--help'], timeout=5)
+    pipe = b'--otp-stdin' in help_text
+    args = ['--otp-stdin'] if pipe else ['--otp' if pki else '--otp-code', code]
+    try:
+        result = subprocess.run([*command, *args, '--format', 'json'],
+                                input=(code + '\n').encode() if pipe else b'',
+                                stderr=subprocess.DEVNULL, timeout=125)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError('Enrollment timed out') from None
+    raise SystemExit(result.returncode)
+
+
+# The station serves /var/image on the private charger segment. Never accept
+# a URL from a profile, the display, or a station-supplied manifest.
+STATION_BUNDLE = 'http://192.168.60.1:8080/umwcharger-bundle-raspberrypi4-64.raucb'
+IMAGE_VERSION = Path('/usr/share/umwcharger/firmware-version')
+PENDING = Path('/boot/tryboot.txt')
+
+
+def version_key(version):
+    for pattern in (r'([0-9]+)-([0-9]+)-scarthgap', r'([0-9]+)\.([0-9]+)\.([0-9]+)'):
+        match = re.fullmatch(pattern, version)
+        if match:
+            return tuple(map(int, match.groups()))
+    raise ValueError('Unknown firmware version')
+
+
+def station_update(name, digest=None):
+    if name != selected() or PROFILES[name][1] != 'station':
+        raise ValueError('Select the attestation station first')
+    if PENDING.exists():
+        raise ValueError('A slot change is pending')
+    status = json.loads(subprocess.check_output(
+        ['rauc', 'status', '--detailed', '--output-format=json'], timeout=10))
+    if status.get('compatible') != 'uMWCharger':
+        raise ValueError('Station updates require uMWCharger firmware')
+    booted = [slot for row in status['slots'] for slot in row.values()
+              if slot['class'] == 'rootfs' and slot['state'] == 'booted']
+    if len(booted) != 1 or booted[0].get('boot_status') != 'good':
+        raise ValueError('Wait for a healthy boot slot')
+    current = booted[0].get('slot_status', {}).get('bundle', {}).get('version')
+    current = current or IMAGE_VERSION.read_text().strip()
+    info = json.loads(subprocess.check_output(
+        ['rauc', 'info', '--output-format=json', STATION_BUNDLE], timeout=30))
+    if info.get('compatible') != status['compatible'] or not re.fullmatch(
+            '[a-f0-9]{64}', info.get('hash') or ''):
+        raise ValueError('Unexpected station bundle')
+    candidate = info.get('version') or ''
+    old, new = version_key(current), version_key(candidate)
+    if len(old) != len(new):
+        raise ValueError('Cannot compare firmware version schemes')
+    result = {'current': current, 'candidate': candidate}
+    if new > old:
+        result['hash'] = info['hash']
+    if digest is not None:
+        if digest != result.get('hash'):
+            raise ValueError('Bundle changed or is not newer')
+        # Bind the actual install to the signed manifest the operator saw.
+        subprocess.run(['rauc', 'install', '--require-manifest-hash=' + digest,
+                        STATION_BUNDLE], check=True, stdout=sys.stderr)
+        subprocess.run(['/usr/sbin/tryboot'], check=True, stdout=sys.stderr)
+    return result
+
+
+def main(args):
+    RUN.mkdir(exist_ok=True)
+    if args == ['prepare']:
+        # ExecStartPre runs while the switch holds the lock.
+        migrate_state()
+        load_profiles()
+        prepare()
+        return
+    with (RUN / 'lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        migrate_state()
+        load_profiles()
+        if len(args) in (2, 3) and args[0] == 'station-update':
+            print(json.dumps(station_update(*args[1:])))
+            return
+        if len(args) == 2 and args[0] == 'switch':
+            switch(args[1])
+        elif len(args) == 2 and args[0] == 'enroll':
+            enroll(args[1])
+        elif args != ['status']:
+            raise ValueError('Expected status, switch PROFILE, station-update PROFILE [HASH] or enroll PROFILE')
+        print(json.dumps({'active': selected(), 'profiles': list(PROFILES)}))
+
+
+if __name__ == '__main__':
+    try:
+        main(sys.argv[1:])
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        sys.exit(str(error))

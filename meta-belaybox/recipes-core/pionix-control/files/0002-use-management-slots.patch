@@ -1,0 +1,80 @@
+Subject: [PATCH] control: serve the display selector from manager slots
+
+Upstream-Status: Inappropriate [uMWCharger integration]
+
+--- a/src/pionix_control/pionix_control.py
++++ b/src/pionix_control/pionix_control.py
+@@ -23,7 +23,7 @@
+ from threading import Thread
+ import time
+ import dbus
+-import dotenv
++from . import slots
+ 
+ 
+ log = logging.getLogger("pionix_control")
+@@ -312,11 +312,9 @@
+     log.info(f"ret: {ret}")
+ 
+ 
+-def publish_selected_config():
+-    cfg = dotenv.get_key(dotenv_path=everest_environment_env_path, key_to_get="EVEREST_CONFIG")
+-    if not cfg:
+-        cfg = "unknown"
+-    mqtt_client.publish(selected_config_var_topic, cfg)
++def publish_slots(labels, active):
++    mqtt_client.publish(config_paths_var_topic, json.dumps({"configs": labels, "config_dirs": {}}))
++    mqtt_client.publish(selected_config_var_topic, active)
+ 
+ 
+ def on_connect(mqtt_client, obj, flags, rc, properties=None):
+@@ -347,38 +345,10 @@
+     elif msg.topic == restart_display_app_cmd_topic:
+         restart_display_app()
+     elif msg.topic == change_config_cmd_topic:
+-        # changing config
+-        log.info("changing config")
+-        try:
+-            data = json.loads(msg.payload)
+-            log.info(f"Changing config to {data['config_path']}")
+-            dotenv.set_key(dotenv_path=everest_environment_env_path,
+-                           key_to_set="EVEREST_CONFIG", value_to_set=data["config_path"])
+-            publish_selected_config()
+-            restart_everest_control_systemd()
+-        except json.JSONDecodeError as e:
+-            log.error(f"JSON decoding error: {e}")
+-    elif msg.topic == get_selected_config_cmd_topic:
+-        log.info("Getting selected config")
+-        publish_selected_config()
+-    elif msg.topic == get_config_paths_cmd_topic:
+-        log.info("getting config paths")
+-        config = load_pionix_control_config()
+-        config_paths = {}
+-        config_paths['configs'] = config['configs']
+-        for cfg in config["configs"]:
+-            log.info(f"Found explicity set config {cfg}")
+-        config_paths['config_dirs'] = {}
+-        for cfg_dir in config["config_dirs"]:
+-            config_paths['config_dirs'][cfg_dir] = []
+-            log.info(f"Found config dir {cfg_dir}")
+-            files = [f for f in Path(cfg_dir).iterdir() if f.is_file() and f.suffix == ".yaml"]
+-            log.info(f"Files: {files}")
+-            for f in files:
+-                config_paths['config_dirs'][cfg_dir].append(f.name)
+-
+-        config_paths_json = json.dumps(config_paths)
+-        mqtt_client.publish(config_paths_var_topic, config_paths_json)
++        if not msg.retain:
++            slots.request(msg.payload)
++    elif msg.topic in (get_selected_config_cmd_topic, get_config_paths_cmd_topic):
++        slots.request()
+ 
+ 
+ def main(parser: argparse.ArgumentParser):
+@@ -407,4 +377,6 @@
+     mqtt_client.subscribe(get_config_paths_cmd_topic)
+     mqtt_client.subscribe(get_selected_config_cmd_topic)
+     mqtt_client.subscribe(restart_display_app_cmd_topic)
++    Thread(target=slots.serve, args=(publish_slots, restart_everest_control_systemd),
++           daemon=True).start()
+     mqtt_client.loop_forever()
