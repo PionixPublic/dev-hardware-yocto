@@ -11,6 +11,7 @@ LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/Apache-2.0;md5=89aea4e17d99a7ca
 # Default SRCREV and SRC_URI
 SRC_URI = "git://github.com/PionixPublic/display-app.git;branch=development;protocol=https \
            file://display-app.service \
+           file://0001-charger-cloud-profiles.patch \
           "
 SRCREV = "0662af3812a2d645ee2806a424f58430a8781059"
 

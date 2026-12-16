@@ -1,12 +1,12 @@
-$schema: 'https://cloud.pionix.com/api/pluginRegistry/cloudconnector/merged-schema?ccRef=cr.pionix.com%2Fpionixpublic%2Fcloud-connector%3Av0.5.3-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-everest-2026_02%3Av0.5.3-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-est%3Av0.5.3-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-remote-ssh%3Av0.5.3-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-mqtt-bridge%3Av0.5.3-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-systemd%3Av0.5.3-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-rauc-updater%3Av0.5.3-static'
+$schema: 'https://cloud.pionix.com/api/pluginRegistry/cloudconnector/merged-schema?ccRef=cr.pionix.com%2Fpionixpublic%2Fcloud-connector%3Amain-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-everest-2026_02%3Amain-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-enrollment%3Amain-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-est%3Amain-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-remote-ssh%3Amain-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-mqtt-bridge%3Amain-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-systemd%3Amain-static&pluginRef=cr.pionix.com%2Fpionixpublic%2Fcc-plugin-rauc-updater%3Amain-static'
 schema_version: 1
-config_revision: "1.0.0"
+config_revision: "2.0.0"
 device:
   installation:
     cloud_connector:
       name: "cloud-connector"
       directory: "/opt/cloud-connector"
-    tag: "v0.5.3-static"
+    tag: "main-static"
     persistence:
       type: "systemd"
       service_name: "cloud-connector"
@@ -39,7 +39,9 @@ cloud_connector:
         client_credentials:
           cert_file: "client.crt"
           directory: "/var/lib/cloud-connector/certs"
-          key_file: "client.key"
+          key:
+            type: tpm
+            tcti: "device:/dev/tpmrm0"
         trust:
           ca_file: "/etc/ssl/certs/ca-certificates.crt"
       address: "mqtt.cloud.pionix.com:8883"
@@ -71,8 +73,21 @@ cloud_connector:
               server: "127.0.0.1"
             restart_on_config_switch: false
             systemd_service_name: "everest.service"
-      - id: "est-enrollment"
+      - id: "pki-enrollment"
         enabled: true
+        source:
+          type: "oci"
+          name: "cc-plugin-enrollment"
+        config:
+          backend_url: "https://cloud.pionix.com"
+          trust_tier: "tpm-backed-device"
+          tpm_tcti: "device:/dev/tpmrm0"
+          cert_expiry_warning_days: 7
+          cert_renew_check_interval_s: 3600
+          cert_renew_threshold_days: 30
+      # Ship both binaries. The runtime profile selects exactly one.
+      - id: "est-enrollment"
+        enabled: false
         source:
           type: "oci"
           name: "cc-plugin-est"
@@ -92,7 +107,9 @@ cloud_connector:
           allowed_public_keys: null
           default_ttl_seconds: 43200
           relay_identity_key: "/var/lib/cloud-connector/remote-ssh/relay_key"
-          remote_cwd: null
+          # The relay username is not the local process user. The unprivileged
+          # connector cannot enter /home/root when it spawns a shell.
+          remote_cwd: "/"
           remote_user: "root"
           sftp_enable: true
           shell:

@@ -77,8 +77,8 @@ PV = "${@everest_core_pv(d)}"
 # hardware targets, target specifics as everest.service.d drop-ins), so
 # everest-core's copy is dropped. chargebridge.service and the everest.service.d
 # drop-in (After=chargebridge.service) stay in the chargebridge package, which
-# upstream enables through SYSTEMD_SERVICE:chargebridge. Only the Yakalo image
-# installs chargebridge.
+# upstream enables through SYSTEMD_SERVICE:chargebridge. Yakalo, BelayBox and uMWCharger
+# install it. The unit runs only with a real /etc/chargebridge/*.yaml config.
 SYSTEMD_SERVICE:${PN} = ""
 
 do_install:append() {
