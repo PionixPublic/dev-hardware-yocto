@@ -152,3 +152,83 @@ class Profiles(unittest.TestCase):
         with patch.object(cloud.subprocess, 'check_output', return_value=json.dumps(
                 {'running': True, 'config': cloud.render(name)[0]})):
             cloud.ready(name)
+
+    def test_station_uses_tpm_without_otp_or_est(self):
+        for name, (_, mode) in cloud.PROFILES.items():
+            config, state = cloud.render(name)
+            libs = {p['id']: p['config'] for p in config['cloud_connector']['plugins']['libraries']}
+            pki = libs.get('pki-enrollment', {})
+            if mode != 'station':
+                self.assertNotIn('station_url', pki)
+                continue
+            self.assertNotIn('est-enrollment', libs)
+            self.assertEqual(pki['station_url'], 'ws://192.168.60.1:8099/ws')
+            self.assertEqual(pki['idevid_cert'], str(state / 'certs/idevid.crt'))
+            self.assertEqual(pki['production_run_ca'], str(state / 'certs/run-ca.crt'))
+            self.assertNotIn('idevid_key', pki)
+            cloud.atomic(cloud.ACTIVE, name)
+            with self.assertRaisesRegex(ValueError, 'does not accept an OTP'):
+                cloud.enroll(name)
+            with patch.object(cloud.subprocess, 'check_output', return_value=json.dumps(
+                    {'running': True, 'config': config})):
+                cloud.ready(name)
+
+    def test_station_requires_tpm_before_stopping_service(self):
+        with patch.object(cloud, 'control') as service, patch.object(cloud, 'Path') as path:
+            path.return_value.exists.return_value = False
+            with self.assertRaisesRegex(RuntimeError, 'TPM unavailable'):
+                cloud.switch('production-station')
+            service.assert_not_called()
+
+    def station_fixture(self, current='139-1-scarthgap'):
+        name = 'sc-main-station'
+        cloud.atomic(cloud.ACTIVE, name)
+        cloud.PENDING = cloud.RUN / 'tryboot.txt'
+        cloud.IMAGE_VERSION = cloud.RUN / 'version'
+        slot = {'class': 'rootfs', 'state': 'booted', 'boot_status': 'good',
+                'slot_status': {'bundle': {'version': current}}}
+        status = {'compatible': 'uMWCharger', 'slots': [{'rootfs.1': slot}]}
+        info = {'version': '140-1-scarthgap', 'compatible': 'uMWCharger', 'hash': 'a' * 64}
+        return name, status, info
+
+    def test_station_confirmation_pins_signed_manifest(self):
+        name, status, info = self.station_fixture()
+        with patch.object(cloud.subprocess, 'check_output', side_effect=[
+                json.dumps(status), json.dumps(info)] * 2) as read, patch.object(cloud.subprocess, 'run') as run:
+            result = cloud.station_update(name)
+            run.assert_not_called()
+            self.assertEqual(result['hash'], info['hash'])
+            self.assertEqual(read.call_args.args[0], ['rauc', 'info', '--output-format=json', cloud.STATION_BUNDLE])
+            cloud.station_update(name, result['hash'])
+            self.assertEqual(run.call_args_list[0].args[0], [
+                'rauc', 'install', '--require-manifest-hash=' + info['hash'], cloud.STATION_BUNDLE])
+            self.assertEqual(run.call_args_list[1].args[0], ['/usr/sbin/tryboot'])
+
+    def test_station_refuses_replay_and_incompatible_updates(self):
+        name, status, info = self.station_fixture()
+        for change in ({'hash': 'b' * 64}, {'version': '139-1-scarthgap'},
+                       {'version': '99-1-scarthgap'}, {'version': '3.0.0'},
+                       {'compatible': 'Belaybox'}, {'version': '150-1-wrynose'}):
+            with self.subTest(change=change), patch.object(cloud.subprocess, 'check_output',
+                    side_effect=[json.dumps(status), json.dumps(info | change)]), patch.object(
+                    cloud.subprocess, 'run') as run:
+                with self.assertRaises(ValueError):
+                    cloud.station_update(name, info['hash'])
+                run.assert_not_called()
+        cloud.atomic(cloud.PENDING, 'trial')
+        with self.assertRaises(ValueError):
+            cloud.station_update(name)
+        cloud.atomic(cloud.ACTIVE, 'production-tpm')
+        with self.assertRaisesRegex(ValueError, 'Select'):
+            cloud.station_update(name)
+
+    def test_station_factory_version_and_install_failure(self):
+        name, status, info = self.station_fixture(None)
+        cloud.atomic(cloud.IMAGE_VERSION, '2.1.3')
+        info['version'] = '2.1.10'
+        with patch.object(cloud.subprocess, 'check_output', side_effect=[
+                json.dumps(status), json.dumps(info)]), patch.object(cloud.subprocess, 'run',
+                side_effect=cloud.subprocess.CalledProcessError(1, 'rauc')) as run:
+            with self.assertRaises(cloud.subprocess.CalledProcessError):
+                cloud.station_update(name, info['hash'])
+            self.assertEqual(run.call_count, 1)

@@ -36,7 +36,7 @@ def review_hosts(name):
 
 
 DEFAULTS = CLOUDS.copy()
-MODES = ('tpm', 'software', 'est')
+MODES = ('tpm', 'software', 'est', 'station')
 PROFILES = {}
 
 
@@ -116,6 +116,10 @@ def render(name):
     else:
         pki = plugins['pki-enrollment']['config']
         pki['backend_url'] = 'https://' + host
+        if mode == 'station':
+            pki.update(station_url='ws://192.168.60.1:8099/ws',
+                       idevid_cert=str(state / 'certs/idevid.crt'),
+                       production_run_ca=str(state / 'certs/run-ca.crt'))
         if mode == 'software':
             pki['trust_tier'] = 'software-device'
             del pki['tpm_tcti']
@@ -153,7 +157,7 @@ def ready(name):
             status = json.loads(data)
             cc = status['config']['cloud_connector']
             env, mode = PROFILES[name]
-            expected_key = 'tpm' if mode == 'tpm' else 'file'
+            expected_key = 'tpm' if mode in ('tpm', 'station') else 'file'
             cloud = cc['mqtt']['cloud']
             if (status['running'] and cc['database']['directory'] == str(state)
                     and cloud['address'] == CLOUDS[env][1]
@@ -173,7 +177,7 @@ def switch(name):
         CLOUDS[env] = review_hosts(env)
         PROFILES[name] = (env, mode)
     previous = selected()
-    if PROFILES[name][1] == 'tpm' and not Path('/dev/tpmrm0').exists():
+    if PROFILES[name][1] in ('tpm', 'station') and not Path('/dev/tpmrm0').exists():
         raise RuntimeError('TPM unavailable')
     if name == previous:
         return
@@ -192,6 +196,8 @@ def switch(name):
 def enroll(name):
     if name != selected():
         raise ValueError('Cloud changed, reopen enrollment')
+    if PROFILES[name][1] == 'station':
+        raise ValueError('Station enrollment does not accept an OTP')
     code = sys.stdin.readline(11).rstrip('\n')
     if not re.fullmatch(r'[A-Za-z0-9]{4}-[A-Za-z0-9]{4}', code):
         raise ValueError('Invalid OTP')
@@ -212,6 +218,58 @@ def enroll(name):
     raise SystemExit(result.returncode)
 
 
+# The station serves /var/image on the private charger segment. Never accept
+# a URL from a profile, the display, or a station-supplied manifest.
+STATION_BUNDLE = 'http://192.168.60.1:8080/umwcharger-bundle-raspberrypi4-64.raucb'
+IMAGE_VERSION = Path('/usr/share/umwcharger/firmware-version')
+PENDING = Path('/boot/tryboot.txt')
+
+
+def version_key(version):
+    for pattern in (r'([0-9]+)-([0-9]+)-scarthgap', r'([0-9]+)\.([0-9]+)\.([0-9]+)'):
+        match = re.fullmatch(pattern, version)
+        if match:
+            return tuple(map(int, match.groups()))
+    raise ValueError('Unknown firmware version')
+
+
+def station_update(name, digest=None):
+    if name != selected() or PROFILES[name][1] != 'station':
+        raise ValueError('Select the attestation station first')
+    if PENDING.exists():
+        raise ValueError('A slot change is pending')
+    status = json.loads(subprocess.check_output(
+        ['rauc', 'status', '--detailed', '--output-format=json'], timeout=10))
+    if status.get('compatible') != 'uMWCharger':
+        raise ValueError('Station updates require uMWCharger firmware')
+    booted = [slot for row in status['slots'] for slot in row.values()
+              if slot['class'] == 'rootfs' and slot['state'] == 'booted']
+    if len(booted) != 1 or booted[0].get('boot_status') != 'good':
+        raise ValueError('Wait for a healthy boot slot')
+    current = booted[0].get('slot_status', {}).get('bundle', {}).get('version')
+    current = current or IMAGE_VERSION.read_text().strip()
+    info = json.loads(subprocess.check_output(
+        ['rauc', 'info', '--output-format=json', STATION_BUNDLE], timeout=30))
+    if info.get('compatible') != status['compatible'] or not re.fullmatch(
+            '[a-f0-9]{64}', info.get('hash') or ''):
+        raise ValueError('Unexpected station bundle')
+    candidate = info.get('version') or ''
+    old, new = version_key(current), version_key(candidate)
+    if len(old) != len(new):
+        raise ValueError('Cannot compare firmware version schemes')
+    result = {'current': current, 'candidate': candidate}
+    if new > old:
+        result['hash'] = info['hash']
+    if digest is not None:
+        if digest != result.get('hash'):
+            raise ValueError('Bundle changed or is not newer')
+        # Bind the actual install to the signed manifest the operator saw.
+        subprocess.run(['rauc', 'install', '--require-manifest-hash=' + digest,
+                        STATION_BUNDLE], check=True, stdout=sys.stderr)
+        subprocess.run(['/usr/sbin/tryboot'], check=True, stdout=sys.stderr)
+    return result
+
+
 def main(args):
     RUN.mkdir(exist_ok=True)
     if args == ['prepare']:
@@ -224,12 +282,15 @@ def main(args):
         fcntl.flock(lock, fcntl.LOCK_EX)
         migrate_state()
         load_profiles()
+        if len(args) in (2, 3) and args[0] == 'station-update':
+            print(json.dumps(station_update(*args[1:])))
+            return
         if len(args) == 2 and args[0] == 'switch':
             switch(args[1])
         elif len(args) == 2 and args[0] == 'enroll':
             enroll(args[1])
         elif args != ['status']:
-            raise ValueError('Expected status, switch PROFILE or enroll PROFILE')
+            raise ValueError('Expected status, switch PROFILE, station-update PROFILE [HASH] or enroll PROFILE')
         print(json.dumps({'active': selected(), 'profiles': list(PROFILES)}))
 
 
