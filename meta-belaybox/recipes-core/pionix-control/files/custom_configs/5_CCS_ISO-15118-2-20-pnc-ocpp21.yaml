@@ -145,9 +145,8 @@ active_modules:
     module: OCPPmulti
     config_module:
       Mode: Only2
-      # OCPP 2.1 (2.0.1 offered as fallback) configured through the device model component configs:
-      # standardized/ is the shipped set, custom/ holds the components adapted for this charge point.
-      DeviceModelConfigPath: /etc/everest/custom_configs/ocpp-multi-21/component_config
+      # OCPP 2.1 (2.0.1 offered as fallback). DeviceModelConfigPath stays at its default, the component configs
+      # shipped in /usr/share/everest/modules/OCPP201; EVerest itself reports the EVSE and Connector components.
       DeviceModelDatabasePath: /etc/everest/custom_configs/ocpp-multi-21/db/device_model_storage.db
       EverestDeviceModelDatabasePath: /etc/everest/custom_configs/ocpp-multi-21/db/everest_device_model_storage.db
       CoreDatabasePath: /etc/everest/custom_configs/ocpp-multi-21/db/ocpp2
