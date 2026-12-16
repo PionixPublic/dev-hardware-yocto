@@ -2,6 +2,146 @@ Subject: [PATCH] Select cloud and TPM or EST before entering the charger OTP
 
 Upstream-Status: Inappropriate [uses the Yocto charger-cloud helper]
 
+diff --git a/assets/translations/de-DE.json b/assets/translations/de-DE.json
+index 3e8fa3f..7e49821 100644
+--- a/assets/translations/de-DE.json
++++ b/assets/translations/de-DE.json
+@@ -8,6 +8,8 @@
+   "frequency": "Frequenz",
+   "voltage": "Spannung",
+   "duration": "Dauer",
++  "cloud_connected": "Verbunden",
++  "cloud_disconnected": "Getrennt",
+   "cloud_enrolled": "Cloud: Registriert",
+   "cloud_not_enrolled": "Cloud: Nicht registriert",
+   "cloud_unknown": "Cloud: Unbekannt",
+diff --git a/assets/translations/en-US.json b/assets/translations/en-US.json
+index fe02258..ecb8161 100644
+--- a/assets/translations/en-US.json
++++ b/assets/translations/en-US.json
+@@ -8,6 +8,8 @@
+   "frequency": "Frequency",
+   "voltage": "Voltage",
+   "duration": "Duration",
++  "cloud_connected": "Connected",
++  "cloud_disconnected": "Disconnected",
+   "cloud_enrolled": "Cloud: Enrolled",
+   "cloud_not_enrolled": "Cloud: Not enrolled",
+   "cloud_unknown": "Cloud: Unknown",
+diff --git a/lib/data/providers/cloud_connection_provider.dart b/lib/data/providers/cloud_connection_provider.dart
+new file mode 100644
+index 0000000..e96a26e
+--- /dev/null
++++ b/lib/data/providers/cloud_connection_provider.dart
+@@ -0,0 +1,108 @@
++import 'dart:async';
++import 'dart:convert';
++import 'dart:io';
++
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++
++import '../../utils/cloud_connector.dart';
++
++typedef CloudConnection = ({String environment, bool? connected});
++
++String environmentLabel(String profile) {
++  final end = profile.lastIndexOf('-');
++  final env = end > 0 ? profile.substring(0, end) : profile;
++  return switch (env) {
++    'production' => 'Production',
++    'staging' => 'Staging',
++    _ => env.length <= 18
++        ? env
++        : '${env.substring(0, 10)}…${env.substring(env.length - 6)}',
++  };
++}
++
++// The pinned connector exposes readiness to plugins but not to CLI clients.
++// Only the model ACK means ready. Ignore plugin logs and the initial MQTT dial.
++bool? connectionEvent(String line) {
++  final message = line.replaceAll(RegExp(r'\x1b\[[0-9;]*m'), '').trim();
++  return switch (message) {
++    'INFO cloud_connector::state: Device model ACK received — cloud ready' =>
++      true,
++    'WARN cloud_connector::state: Cloud disconnected' ||
++    'INFO cloud_connector::state: Cloud connected — subscribing and sending device model' =>
++      false,
++    _ => null,
++  };
++}
++
++typedef _Source = ({String profile, String invocation});
++
++final _sourceProvider = StreamProvider.autoDispose<_Source>((ref) async* {
++  while (true) {
++    var profile = '';
++    var invocation = '';
++    try {
++      profile = CloudConnector.profile;
++      invocation = await CloudConnector.invocation();
++      if (profile != CloudConnector.profile) continue;
++    } catch (_) {
++      // The profile or service may be unavailable during a switch.
++    }
++    yield (profile: profile, invocation: invocation);
++    await Future<void>.delayed(const Duration(seconds: 5));
++  }
++});
++
++// Replay only this service invocation, then follow without rescanning the log.
++final _eventsProvider =
++    StreamProvider.autoDispose.family<bool?, _Source>((ref, source) async* {
++  var disposed = false;
++  Process? reader;
++  ref.onDispose(() {
++    disposed = true;
++    reader?.kill();
++  });
++  while (!disposed) {
++    try {
++      final process = await Process.start('journalctl', [
++        '-b',
++        '_SYSTEMD_INVOCATION_ID=${source.invocation}',
++        '--no-pager',
++        '-o',
++        'cat',
++        '-n',
++        'all',
++        '-f',
++      ]);
++      reader = process;
++      unawaited(process.stderr.drain<void>());
++      if (disposed) {
++        process.kill();
++        return;
++      }
++      await for (final line in process.stdout
++          .transform(const Utf8Decoder(allowMalformed: true))
++          .transform(const LineSplitter())) {
++        final event = connectionEvent(line);
++        if (event != null) yield event;
++      }
++    } on ProcessException {
++      // Retry if journald is temporarily unavailable.
++    } finally {
++      reader?.kill();
++      reader = null;
++    }
++    if (disposed) return;
++    yield null;
++    await Future<void>.delayed(const Duration(seconds: 5));
++  }
++});
++
++final cloudConnectionProvider = Provider.autoDispose<CloudConnection>((ref) {
++  final source = ref.watch(_sourceProvider).valueOrNull;
++  return (
++    environment: environmentLabel(source?.profile ?? ''),
++    connected: source == null || source.invocation.isEmpty
++        ? null
++        : ref.watch(_eventsProvider(source)).valueOrNull,
++  );
++});
 diff --git a/lib/screens/cloud_config_provider.dart b/lib/screens/cloud_config_provider.dart
 index ec0b432..a301968 100644
 --- a/lib/screens/cloud_config_provider.dart
@@ -424,7 +564,7 @@ index d8e6029..e6c1df8 100644
 +  );
 +}
 diff --git a/lib/utils/cloud_connector.dart b/lib/utils/cloud_connector.dart
-index 2b5063b..24e489b 100644
+index 2b5063b..aa88c7d 100644
 --- a/lib/utils/cloud_connector.dart
 +++ b/lib/utils/cloud_connector.dart
 @@ -65,11 +65,11 @@ class CloudConnectorResponse {
@@ -491,7 +631,24 @@ index 2b5063b..24e489b 100644
    /// the call because of its rate limit.
    static CloudConnectorState? _lastState;
  
-@@ -133,11 +157,11 @@ class CloudConnector {
+@@ -123,6 +147,16 @@ class CloudConnector {
+     return ProcessResult(proc.pid, exitCode, await stdout, await stderr);
+   }
+ 
++  static Future<String> invocation() async {
++    final result = await _run('systemctl', [
++      'show', cloudConnectorService, '-p', 'ActiveState', '-p', 'InvocationID',
++    ]);
++    final lines = (result.stdout as String).split('\n');
++    if (result.exitCode != 0 || !lines.contains('ActiveState=active')) return '';
++    return RegExp(r'^InvocationID=([a-f0-9]{32})$', multiLine: true)
++            .firstMatch(result.stdout as String)?.group(1) ?? '';
++  }
++
+   static Future<bool> isServiceActive() async {
+     try {
+       final result = await _run("systemctl", ["is-active", cloudConnectorService]);
+@@ -133,11 +167,11 @@ class CloudConnector {
      }
    }
  
@@ -505,7 +662,7 @@ index 2b5063b..24e489b 100644
        final response = CloudConnectorResponse.parse(
            result.stdout as String, result.exitCode);
        if (response.rateLimited) {
-@@ -156,7 +180,7 @@ class CloudConnector {
+@@ -156,7 +190,7 @@ class CloudConnector {
      }
    }
  
@@ -514,6 +671,83 @@ index 2b5063b..24e489b 100644
    /// does not count against cloud-connector's rate limit, so it can be polled.
    static Future<bool> isReady() async {
      if (!await isServiceActive()) return false;
+diff --git a/lib/widgets/footer_widget.dart b/lib/widgets/footer_widget.dart
+index 5d686fa..d5d4697 100644
+--- a/lib/widgets/footer_widget.dart
++++ b/lib/widgets/footer_widget.dart
+@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
+ 
+ import 'package:flutter_riverpod/flutter_riverpod.dart';
+ 
++import '../data/providers/cloud_connection_provider.dart';
+ import '../data/providers/cloud_enrollment_provider.dart';
+ import '../utils/cloud_connector.dart';
+ import '../utils/datetime_formats.dart';
+@@ -57,6 +58,32 @@ class _FooterState extends ConsumerState<Footer> {
+     final cloudAvailable = ref.watch(cloudConnectorAvailableProvider);
+     final cloudState =
+         cloudAvailable ? ref.watch(cloudEnrollmentProvider).valueOrNull : null;
++    final connection =
++        cloudAvailable ? ref.watch(cloudConnectionProvider) : null;
++    final environment = connection?.environment ?? '';
++    final colors = Theme.of(context).colorScheme;
++    final (label, background, foreground) = switch (connection?.connected) {
++      true => (
++          'Cloud: ${'cloud_connected'.tr()}',
++          colors.tertiaryContainer,
++          colors.onTertiaryContainer
++        ),
++      _ when cloudState == CloudConnectorState.notEnrolled => (
++          'cloud_not_enrolled'.tr(),
++          colors.errorContainer,
++          colors.onErrorContainer
++        ),
++      false => (
++          'Cloud: ${'cloud_disconnected'.tr()}',
++          colors.errorContainer,
++          colors.onErrorContainer
++        ),
++      _ => (
++          'cloud_unknown'.tr(),
++          colors.surfaceContainer,
++          colors.onSurfaceVariant
++        ),
++    };
+     return Container(
+       decoration: BoxDecoration(
+         color: Theme.of(context).colorScheme.surfaceContainerHighest,
+@@ -89,26 +116,11 @@ class _FooterState extends ConsumerState<Footer> {
+                     if (cloudAvailable)
+                       _badge(
+                         context,
+-                        label: switch (cloudState) {
+-                          CloudConnectorState.enrolled => 'cloud_enrolled'.tr(),
+-                          CloudConnectorState.notEnrolled =>
+-                            'cloud_not_enrolled'.tr(),
+-                          _ => 'cloud_unknown'.tr(),
+-                        },
+-                        background: switch (cloudState) {
+-                          CloudConnectorState.enrolled =>
+-                            Theme.of(context).colorScheme.tertiaryContainer,
+-                          CloudConnectorState.notEnrolled =>
+-                            Theme.of(context).colorScheme.errorContainer,
+-                          _ => Theme.of(context).colorScheme.surfaceContainer,
+-                        },
+-                        foreground: switch (cloudState) {
+-                          CloudConnectorState.enrolled =>
+-                            Theme.of(context).colorScheme.onTertiaryContainer,
+-                          CloudConnectorState.notEnrolled =>
+-                            Theme.of(context).colorScheme.onErrorContainer,
+-                          _ => Theme.of(context).colorScheme.onSurfaceVariant,
+-                        },
++                        label: environment.isEmpty
++                            ? label
++                            : '$label · $environment',
++                        background: background,
++                        foreground: foreground,
+                         onTap: widget.onCloudTap,
+                         interactive: true,
+                       ),
 diff --git a/test/charger_profile_test.dart b/test/charger_profile_test.dart
 new file mode 100644
 index 0000000..4bd4fdf
@@ -591,3 +825,98 @@ index 0000000..4bd4fdf
 +    await tester.pumpWidget(const SizedBox());
 +  });
 +}
+diff --git a/test/cloud_enrollment_badge_test.dart b/test/cloud_enrollment_badge_test.dart
+index 2c2b82a..ee2b3c2 100644
+--- a/test/cloud_enrollment_badge_test.dart
++++ b/test/cloud_enrollment_badge_test.dart
+@@ -2,6 +2,7 @@ import 'dart:async';
+ import 'dart:convert';
+ import 'dart:io';
+ 
++import 'package:display_app/data/providers/cloud_connection_provider.dart';
+ import 'package:display_app/data/providers/cloud_enrollment_provider.dart';
+ import 'package:display_app/screens/cloud_info_screen.dart';
+ import 'package:display_app/utils/cloud_connector.dart';
+@@ -24,6 +25,7 @@ class Translations extends AssetLoader {
+ Future<void> mountFooter(
+   WidgetTester tester, {
+   bool available = true,
++  CloudConnection connection = (environment: '', connected: null),
+   Future<CloudConnectorState> Function()? query,
+   VoidCallback? onTap,
+   Locale locale = const Locale('en', 'US'),
+@@ -31,6 +33,7 @@ Future<void> mountFooter(
+ }) async {
+   await tester.pumpWidget(ProviderScope(
+     overrides: [
++      cloudConnectionProvider.overrideWithValue(connection),
+       cloudConnectorAvailableProvider.overrideWithValue(available),
+       cloudConnectorStateQueryProvider.overrideWithValue(
+         query ?? () async => CloudConnectorState.enrolled,
+@@ -69,6 +72,35 @@ void main() {
+     EasyLocalization.logger.enableBuildModes = [];
+   });
+ 
++  test('connector readiness requires the model acknowledgement', () {
++    expect(
++        connectionEvent(
++            ' INFO cloud_connector::state: Cloud connected — subscribing and sending device model'),
++        isFalse);
++    expect(
++        connectionEvent(
++            '\x1b[32m INFO\x1b[0m cloud_connector::state: Device model ACK received — cloud ready'),
++        isTrue);
++    expect(connectionEvent(' WARN cloud_connector::state: Cloud disconnected'),
++        isFalse);
++    expect(connectionEvent(' INFO plugin: Cloud connected'), isNull);
++    expect(environmentLabel('production-est'), 'Production');
++    expect(environmentLabel('staging-software'), 'Staging');
++    expect(environmentLabel('sc-main-tpm'), 'sc-main');
++    expect(environmentLabel('sc-lukas-lab-charger-pki-dd4b00-station'),
++        'sc-lukas-l…dd4b00');
++  });
++
++  testWidgets('enrolled but disconnected stays distinct from internet access',
++      (tester) async {
++    await mountFooter(tester,
++        locale: const Locale('de', 'DE'),
++        connection: (environment: 'Production', connected: false));
++    expect(find.text('Cloud: Getrennt · Production'), findsOneWidget);
++    expect(find.text('Online'), findsOneWidget);
++    await tester.pumpWidget(const SizedBox());
++  });
++
+   testWidgets('absent connector hides badge and does not query status',
+       (tester) async {
+     var calls = 0;
+@@ -90,11 +122,17 @@ void main() {
+       tester.view.devicePixelRatio = 1;
+       addTearDown(tester.view.reset);
+       await mountFooter(tester,
+-          query: () async => state, onTap: () => taps++, online: false);
++          connection: (
++            environment: 'Staging',
++            connected: state == CloudConnectorState.enrolled ? true : null
++          ),
++          query: () async => state,
++          onTap: () => taps++,
++          online: false);
+       final label = switch (state) {
+-        CloudConnectorState.enrolled => 'Cloud: Enrolled',
+-        CloudConnectorState.notEnrolled => 'Cloud: Not enrolled',
+-        CloudConnectorState.notReady => 'Cloud: Unknown',
++        CloudConnectorState.enrolled => 'Cloud: Connected · Staging',
++        CloudConnectorState.notEnrolled => 'Cloud: Not enrolled · Staging',
++        CloudConnectorState.notReady => 'Cloud: Unknown · Staging',
+       };
+       final badge = find.text(label);
+       expect(badge, findsOneWidget);
+@@ -157,7 +195,7 @@ void main() {
+     pending.complete(CloudConnectorState.enrolled);
+     await tester.pump();
+     await tester.pump();
+-    expect(find.text('Cloud: Enrolled'), findsOneWidget);
++    expect(find.text('Cloud: Unknown'), findsOneWidget);
+     pending = Completer<CloudConnectorState>();
+     await tester.pump(interval - const Duration(seconds: 1));
+     expect(calls, 1);
