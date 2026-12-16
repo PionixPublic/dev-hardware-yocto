@@ -37,6 +37,15 @@ Verify that the display reports the same slot after restart. Select profile 5
 to test OCPP device model reads and allowed writes through ocpp_api. The OCPP
 device model has separate storage from the manager database.
 
+To inspect the CSMS address in the OCPP Device Model console, add component
+`NetworkConfiguration`, component instance `1`, variable `OcppCsmsUrl`,
+attribute `Actual`. Leave the other address fields blank. Use the slot listed
+first in `OCPPCommCtrlr.NetworkConfigurationPriority` if it differs from 1.
+The connector blocks cloud writes to network and security settings. Provision
+the slot locally with the CSMS base URL (omit the station ID, which EVerest
+appends), matching security profile and credentials. Check that the CSMS accepts
+the station identity and returns an accepted BootNotification after reconnect.
+
 The manager exposes read/write lifecycle and configuration APIs on local MQTT.
 Only trusted software should have broker access. The production connector
 profile disables the cloud management and OCPP capabilities. Switching clouds

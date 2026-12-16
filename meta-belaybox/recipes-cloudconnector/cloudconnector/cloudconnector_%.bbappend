@@ -2,19 +2,19 @@ FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 SRC_URI += "file://charger-cloud file://charger-cloud.conf"
 RDEPENDS:${PN} += "python3-core python3-fcntl python3-json python3-pyyaml python3-io python3-shell python3-unixadmin"
 
-# main-static at PionixPro/cloud-connector a91861c. Pin the multi-arch
+# main-static at PionixPro/cloud-connector f5f28b5. Pin the multi-arch
 # indexes so a later main build cannot mix daemon and plugin revisions.
 python __anonymous() {
     import json
     pins = {
-        'cloud-connector': '3f0728b7c6bd981b17981932acf7c24d477b2ed18ea1f5b589b53b87ab430fbe',
-        'cc-plugin-enrollment': '9db1bbd9867e505b6ef0088f99776c6b535316d508214743cc007bf843551c92',
-        'cc-plugin-est': '8b8a12f4aecba23d134dd8dbca392f33b080f311c0e4d1929781428b287ca640',
-        'cc-plugin-everest-2026_02': '758289bf3864d0863f1c1e8cb215999234e34d80a63697f6101527cf36cda66f',
-        'cc-plugin-remote-ssh': '36f05004d768e6cacc842d3fd2b1799928743b0c0ebf526b90c222a0a55758bb',
-        'cc-plugin-mqtt-bridge': '201180e5a2878e3959f54ebd7c1e6c0257be5f0c5d391c9e3ef07b3c9c68f09e',
-        'cc-plugin-systemd': 'b302ace31f66e4554c6eff0699992eff41c514716d2440a920f9b585a510b957',
-        'cc-plugin-rauc-updater': 'b38f92d6aa3372557d1f389e5dab7e0a6e6c78b93f0f5bb9aec56bd0feeab683',
+        'cloud-connector': 'fb4c686b629d25f63f8a17ed6b5940c044f965a604e769bf4a174caea1ea87a2',
+        'cc-plugin-enrollment': 'eaad86eaf616bf37f0720dbb53ac2898580b6517cefd0227b029d023c9efc2a9',
+        'cc-plugin-est': '0c613c38ae57359680cdd1edcd755a9b8240714f19b8a4a7571584c7a4fd557c',
+        'cc-plugin-everest-2026_02': '4c48b059033e8ec9a49c2d8fa8aef4fdcb48fbc402078655360ee15db89f6b73',
+        'cc-plugin-remote-ssh': 'fcd174e77d34dd2cc2cd410a8152fdf059747f789fc7b3bc82565a2ccb232dc7',
+        'cc-plugin-mqtt-bridge': '3bc9d12ed44f2a7c553e23342f153c67f77399964fd88e25726fcc35f99ef217',
+        'cc-plugin-systemd': '0d17271129e32d80cd982f55fe849e36040438aa4bcdc709af0185374608cb7c',
+        'cc-plugin-rauc-updater': 'e58172476e6c7e60618da944ce6bc6b5663efb7d3936e6751f79042388286980',
     }
     def pin(ref):
         name, tag = ref.rsplit(':', 1)
