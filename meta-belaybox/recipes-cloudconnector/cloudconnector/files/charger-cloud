@@ -27,6 +27,9 @@ CLOUDS = {
 REVIEW = Path('/etc/charger-cloud-review')
 
 
+UMW_CONFIGS = Path('/etc/everest/everest_configs.yaml')
+
+
 def review_hosts(name):
     if not re.fullmatch(r'sc-[a-z0-9][a-z0-9-]*-[a-f0-9]{6}', name) or len(name) > 58:
         raise ValueError('Expected a review environment name, including sc- and six hex digits')
@@ -104,6 +107,17 @@ def render(name):
             pki['trust_tier'] = 'software-device'
             del pki['tpm_tcti']
         owner = 'pki-enrollment'
+    if UMW_CONFIGS.is_file():
+        lab = env != 'production'
+        plugins['everest-api']['config']['everest']['capabilities'] = {
+            'everest_management_api': lab,
+            'everest_config_switching': lab,
+            'everest_config_write': lab,
+            'everest_lifecycle_control': lab,
+            'ocpp_device_model': lab,
+            'ocpp_device_model_write': lab,
+            'yaml_config_editing': False,
+        }
     plugins[owner]['enabled'] = True
     libs.remove(plugins['est-enrollment' if mode != 'est' else 'pki-enrollment'])
     plugins['remote-ssh']['config']['relay_identity_key'] = str(state / 'remote-ssh/relay_key')

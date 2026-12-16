@@ -115,3 +115,13 @@ class Profiles(unittest.TestCase):
         with patch.object(cloud.subprocess, 'check_output', return_value=json.dumps(
                 {'running': True, 'config': cloud.render(name)[0]})):
             cloud.ready(name)
+
+    def test_management_only_on_lab_umwcharger(self):
+        with patch.object(cloud, 'UMW_CONFIGS', Path(__file__)):
+            for name, (env, _) in cloud.PROFILES.items():
+                libs = cloud.render(name)[0]['cloud_connector']['plugins']['libraries']
+                caps = next(x for x in libs if x['id'] == 'everest-api')['config']['everest']['capabilities']
+                self.assertFalse(caps['yaml_config_editing'])
+                for key in ('everest_management_api', 'everest_config_write', 'everest_lifecycle_control',
+                            'ocpp_device_model', 'ocpp_device_model_write'):
+                    self.assertEqual(caps[key], env != 'production')

@@ -16,11 +16,41 @@ are in `/usr/lib/systemd/system/everest.service.d/10-umwcharger.conf`
 (`systemctl cat everest.service`). `everest-control.service`, the upstream pionix-control name,
 is an alias of `everest.service`.
 
-The active config is `EVEREST_CONFIG` in `/etc/everest/everest_environment.env`. pionix-control
-writes it. Custom configs go into `/etc/everest/custom_configs`.
+## Persistent configuration and migration
 
-`/etc` and `/var` are overlays on a separate partition, so changes there survive updates and
-apply to both slots.
+The manager seeds the boot slot in `/var/lib/everest-config/manager.db` from
+`EVEREST_CONFIG` in `/etc/everest/everest_environment.env`. A populated boot
+slot wins on restart. The original environment file and YAML remain available
+to the old firmware on rollback. Both /etc and /var use persistent overlays.
+
+At pionix-control startup, the other YAML files listed in
+`/etc/everest/everest_configs.yaml` or found in its config directories are
+imported as separate slots. Only module settings are imported, including
+adjacent `user-config/<filename>` merge patches. The manager validates each
+profile. Check `journalctl -u pionix-control -u everest` for rejected files.
+Correct a rejected file and restart pionix-control to retry. Once imported,
+the slot is authoritative. Changing the YAML, renaming a slot or deleting it
+does not implicitly reimport that file. Keep `imported.json` with the database.
+
+An update replaces unmodified stock files. Legacy DIN, ISO 15118-2 and
+ISO 15118-20 offline selections map to their successors when missing or
+dependent on PionixCloud. Other unavailable selections fall back to the
+offline DIN seed with a warning. Back up custom profiles before updating.
+Legacy profiles with removed modules require manual adaptation. Changes made
+through slots are not exported back to the rollback firmware.
+
+Use Control on the display to select a slot. The service marks it for boot
+and restarts EVerest. For cloud tests on an idle lab charger, choose a
+non-production connector profile. Check the management console can list slots,
+duplicate one, change a parameter on the copy, mark it for boot and restart.
+Verify that the display reports the same slot after restart. Select profile 5
+to test OCPP device model reads and allowed writes through ocpp_api. The OCPP
+device model has separate storage from the manager database.
+
+The manager exposes read/write lifecycle and configuration APIs on local MQTT.
+Only trusted software should have broker access. The production connector
+profile disables the cloud management and OCPP capabilities. Switching clouds
+does not isolate or reset the charger's module settings.
 
 ## Run a development build of EVerest
 
