@@ -75,6 +75,6 @@ Upstream-Status: Inappropriate [uMWCharger integration]
      mqtt_client.subscribe(get_config_paths_cmd_topic)
      mqtt_client.subscribe(get_selected_config_cmd_topic)
      mqtt_client.subscribe(restart_display_app_cmd_topic)
-+    Thread(target=slots.serve, args=(config, publish_slots, restart_everest_control_systemd),
++    Thread(target=slots.serve, args=(publish_slots, restart_everest_control_systemd),
 +           daemon=True).start()
      mqtt_client.loop_forever()

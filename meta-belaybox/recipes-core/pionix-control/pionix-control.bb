@@ -79,12 +79,14 @@ do_install:append() {
     install -m 0644 ${WORKDIR}/everest-setup.service ${D}${systemd_system_unitdir}
     install -m 0644 ${WORKDIR}/charger_info.yaml ${D}${sysconfdir}/everest
     install -m 0644 ${WORKDIR}/everest_configs.yaml ${D}${sysconfdir}/everest
-    install -m 0644 ${WORKDIR}/custom_configs/* ${D}${sysconfdir}/everest/custom_configs/
+    install -d ${D}${datadir}/pionix-control/profiles
+    install -m 0644 ${WORKDIR}/custom_configs/*.yaml ${D}${datadir}/pionix-control/profiles/
     install -m 0644 ${WORKDIR}/setup.yaml ${D}${sysconfdir}/everest
     install -m 0644 ${WORKDIR}/setup-settings.yaml ${D}${sysconfdir}/everest
 }
 
-FILES:${PN} += "${systemd_system_unitdir}/pionix-control.service \
+FILES:${PN} += "${datadir}/pionix-control/profiles \
+                ${systemd_system_unitdir}/pionix-control.service \
                 ${systemd_system_unitdir}/everest-setup.service \
                 ${sysconfdir}/everest/* \
                "

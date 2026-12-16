@@ -16,28 +16,18 @@ are in `/usr/lib/systemd/system/everest.service.d/10-umwcharger.conf`
 (`systemctl cat everest.service`). `everest-control.service`, the upstream pionix-control name,
 is an alias of `everest.service`.
 
-## Persistent configuration and migration
+## Persistent configuration
 
-The manager seeds the boot slot in `/var/lib/everest-config/manager.db` from
-`EVEREST_CONFIG` in `/etc/everest/everest_environment.env`. A populated boot
-slot wins on restart. The original environment file and YAML remain available
-to the old firmware on rollback. Both /etc and /var use persistent overlays.
+On first boot the manager seeds the default DIN profile from
+`/usr/share/pionix-control/profiles` into `/var/lib/everest-config/manager.db`.
+pionix-control loads the other shipped profiles through the management API.
+The `profiles-seeded` marker prevents later restarts from restoring deleted
+profiles. Keep it with the database. Changes to the shipped YAML do not
+overwrite configured slots on subsequent updates.
 
-At pionix-control startup, the other YAML files listed in
-`/etc/everest/everest_configs.yaml` or found in its config directories are
-imported as separate slots. Only module settings are imported, including
-adjacent `user-config/<filename>` merge patches. The manager validates each
-profile. Check `journalctl -u pionix-control -u everest` for rejected files.
-Correct a rejected file and restart pionix-control to retry. Once imported,
-the slot is authoritative. Changing the YAML, renaming a slot or deleting it
-does not implicitly reimport that file. Keep `imported.json` with the database.
-
-An update replaces unmodified stock files. Legacy DIN, ISO 15118-2 and
-ISO 15118-20 offline selections map to their successors when missing or
-dependent on PionixCloud. Other unavailable selections fall back to the
-offline DIN seed with a warning. Back up custom profiles before updating.
-Legacy profiles with removed modules require manual adaptation. Changes made
-through slots are not exported back to the rollback firmware.
+Old custom YAML and the legacy selection in /etc are left untouched for
+rollback. They are not imported. Review custom configurations against the
+current module manifests before manually loading them into a new slot.
 
 Use Control on the display to select a slot. The service marks it for boot
 and restarts EVerest. For cloud tests on an idle lab charger, choose a
