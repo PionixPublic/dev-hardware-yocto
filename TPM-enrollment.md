@@ -1,7 +1,7 @@
 # Charger OTP enrollment on connector main
 
 This is a pre-release integration. The image uses the scarthgap-next layer and
-pins the main-static indexes for connector a91861c and its plugins. When
+pins the main-static indexes for connector f5f28b5 and its plugins. When
 updating those pins, check the plugin schemas and the ARM64 manifests together.
 
 ## Test a new enrollment
@@ -22,7 +22,7 @@ updating those pins, check the plugin schemas and the ARM64 manifests together.
 3. In the same cloud, enable `pki-otp-charger-enrollment` for the test
    company and generate a one-time code for device type Charger. Enter it
    on the display. The helper uses `--otp-stdin` when the connector advertises
-   it. The pinned a91861c CLI still takes the code in its process arguments,
+   it. The pinned f5f28b5 CLI still takes the code in its process arguments,
    so keep process inspection and command tracing out of test logs.
 4. Check `charger-cloud status`, `cloud-connector enrollment status --format json`,
    and the online charger in the chosen cloud. Check the client key type is
