@@ -21,3 +21,11 @@ IMAGE_HOSTNAME = "umwcharger"
 
 CC_DEVICE_MODEL ?= "uMWCharger"
 RAUC_COMPATIBLE ?= "${UMWCHARGER_RAUC_COMPATIBLE}"
+
+# A factory WIC has no RAUC installation record yet.
+FIRMWARE_VERSION ?= "2.1.3"
+write_station_firmware_version() {
+    install -d ${IMAGE_ROOTFS}${datadir}/umwcharger
+    echo "${FIRMWARE_VERSION}" > ${IMAGE_ROOTFS}${datadir}/umwcharger/firmware-version
+}
+ROOTFS_POSTPROCESS_COMMAND += "write_station_firmware_version; "

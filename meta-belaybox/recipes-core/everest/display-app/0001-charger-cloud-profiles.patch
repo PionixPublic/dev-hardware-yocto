@@ -54,16 +54,31 @@ index ec0b432..a301968 100644
                      ),
                    ),
 diff --git a/lib/screens/cloud_info_screen.dart b/lib/screens/cloud_info_screen.dart
-index d8e6029..38066ae 100644
+index d8e6029..e6c1df8 100644
 --- a/lib/screens/cloud_info_screen.dart
 +++ b/lib/screens/cloud_info_screen.dart
-@@ -1,3 +1,5 @@
+@@ -1,3 +1,9 @@
++import 'dart:async';
++import 'dart:convert';
++import 'dart:io' show Process;
++
 +import 'package:display_app/widgets/keyboard.dart';
 +import 'package:virtual_keyboard_multi_language/virtual_keyboard_multi_language.dart';
  import 'package:display_app/screens/cloud_config_provider.dart';
  import 'package:display_app/utils/cloud_connector.dart';
  import 'package:display_app/widgets/buttons.dart';
-@@ -130,9 +132,24 @@ Future<void> goToOtpEnrollment(
+@@ -66,8 +72,8 @@ class CloudInfoScreen extends StatelessWidget {
+         children: [
+           Expanded(
+             child: buildSelectionButton(context,
+-              name: "OTP Enrollment",
+-              desc: "Simple non-production enrollment using an OTP",
++              name: "Cloud enrollment",
++              desc: "Use an OTP or an attestation station",
+               icon: Icons.timelapse_outlined,
+               onPressed: () => goToEnrollmentScreen(context, true),
+             ),
+@@ -130,9 +136,24 @@ Future<void> goToOtpEnrollment(
    BuildContext context, {
    Future<CloudConnectorState> Function()? readState,
  }) async {
@@ -88,7 +103,7 @@ index d8e6029..38066ae 100644
    while (state == CloudConnectorState.notReady) {
      if (!context.mounted) return;
      if (!await showCloudConnectorNotReadyDialog(context)) return;
-@@ -358,3 +375,172 @@ class _CloudConnectorNotReadyDialogState extends State<CloudConnectorNotReadyDia
+@@ -358,3 +379,319 @@ class _CloudConnectorNotReadyDialogState extends State<CloudConnectorNotReadyDia
      );
    }
  }
@@ -150,7 +165,17 @@ index d8e6029..38066ae 100644
 +    });
 +    try {
 +      await CloudConnector.switchProfile('$cloud-$method');
-+      if (mounted) Navigator.pop(context, true);
++      if (!mounted) return;
++      if (method == 'station') {
++        await showDialog<void>(
++          context: context,
++          barrierDismissible: false,
++          builder: (_) => StationDialog(profile: '$cloud-$method'),
++        );
++        if (mounted) Navigator.pop(context, false);
++        return;
++      }
++      Navigator.pop(context, true);
 +    } catch (_) {
 +      if (!mounted) return;
 +      setState(() {
@@ -186,9 +211,12 @@ index d8e6029..38066ae 100644
 +              DropdownMenuItem(value: 'tpm', child: Text('TPM-backed OTP')),
 +              DropdownMenuItem(value: 'software', child: Text('Software-backed OTP')),
 +              DropdownMenuItem(value: 'est', child: Text('Legacy EST')),
++              DropdownMenuItem(value: 'station', child: Text('Attestation station')),
 +            ],
 +            onChanged: busy ? null : (v) => setState(() => method = v!),
 +          ),
++          if (method == 'station')
++            const Text('Production mode uses the TPM. Connect to the station by Ethernet.'),
 +          if (method == 'software') const Text('The private key is stored on disk.'),
 +          if (busy) const LinearProgressIndicator(),
 +          if (error != null) Text(error!),
@@ -259,6 +287,140 @@ index d8e6029..38066ae 100644
 +            specialCharacters: true,
 +          ))),
 +    ])),
++  );
++}
++
++Future<Map<String, dynamic>> _stationUpdate(String profile, String? hash) async {
++  final result = await Process.run(CloudConnector.profiles,
++      ['station-update', profile, if (hash != null) hash]);
++  if (result.exitCode != 0) throw StateError('Station update unavailable');
++  return jsonDecode(result.stdout as String) as Map<String, dynamic>;
++}
++
++class StationDialog extends StatefulWidget {
++  const StationDialog({
++    super.key,
++    required this.profile,
++    this.update = _stationUpdate,
++    this.readState = CloudConnector.state,
++  });
++
++  final String profile;
++  final Future<Map<String, dynamic>> Function(String, String?) update;
++  final Future<CloudConnectorState> Function() readState;
++
++  @override
++  State<StationDialog> createState() => _StationDialogState();
++}
++
++class _StationDialogState extends State<StationDialog> {
++  Timer? timer;
++  String enrollment = 'Checking enrollment…';
++  String firmware = '';
++  String? hash;
++  bool checking = false;
++  bool installing = false;
++
++  @override
++  void initState() {
++    super.initState();
++    refresh();
++    timer = Timer.periodic(CloudConnector.statusPollInterval, (_) => refresh());
++  }
++
++  @override
++  void dispose() {
++    timer?.cancel();
++    super.dispose();
++  }
++
++  Future<void> refresh() async {
++    if (installing) return;
++    if (hash == null && !checking) check();
++    final state = await widget.readState();
++    if (!mounted) return;
++    setState(() {
++      enrollment = switch (state) {
++        CloudConnectorState.enrolled => 'Enrolled with the TPM.',
++        CloudConnectorState.notEnrolled => 'Waiting for enrollment. Scan the serial number at the station if prompted.',
++        CloudConnectorState.notReady => 'Waiting for the cloud connector…',
++      };
++    });
++  }
++
++  Future<void> check() async {
++    setState(() {
++      checking = true;
++      hash = null;
++      firmware = 'Checking station firmware…';
++    });
++    try {
++      final result = await widget.update(widget.profile, null);
++      if (!mounted) return;
++      hash = result['hash'] as String?;
++      firmware = hash == null
++          ? "No newer firmware. Installed ${result['current']}."
++          : "Signed update available. ${result['current']} → ${result['candidate']}";
++    } catch (_) {
++      firmware = 'No verified update available. Check the station and bundle.';
++    } finally {
++      if (mounted) setState(() => checking = false);
++    }
++  }
++
++  Future<void> install() async {
++    final digest = hash;
++    if (digest == null) return;
++    setState(() {
++      installing = true;
++      firmware = 'Installing firmware. Keep power connected.';
++    });
++    try {
++      await widget.update(widget.profile, digest);
++      if (mounted) setState(() => firmware = 'Update installed. Rebooting…');
++    } catch (_) {
++      if (!mounted) return;
++      setState(() {
++        installing = false;
++        hash = null;
++        firmware = 'Update failed. Check the station and RAUC status.';
++      });
++    }
++  }
++
++  @override
++  Widget build(BuildContext context) => PopScope(
++    canPop: !installing,
++    child: AlertDialog(
++      title: const Text('Attestation station'),
++      content: SingleChildScrollView(child: Column(
++        mainAxisSize: MainAxisSize.min,
++        crossAxisAlignment: CrossAxisAlignment.start,
++        children: [
++          Text(widget.profile),
++          Text(enrollment),
++          const Divider(),
++          Text(firmware),
++          if (checking) const LinearProgressIndicator(),
++          if (hash != null && !installing)
++            const Text('Unplug the vehicle before updating. The charger will reboot.'),
++        ],
++      )),
++      actions: [
++        if (!installing) TextButton(
++          onPressed: () => Navigator.pop(context),
++          child: const Text('Close'),
++        ),
++        if (!installing && hash == null) TextButton(
++          onPressed: checking ? null : check,
++          child: const Text('Check again'),
++        ),
++        if (!installing && hash != null) ElevatedButton(
++          onPressed: install,
++          child: const Text('Install and reboot'),
++        ),
++      ],
++    ),
 +  );
 +}
 diff --git a/lib/utils/cloud_connector.dart b/lib/utils/cloud_connector.dart
@@ -354,10 +516,10 @@ index 2b5063b..24e489b 100644
      if (!await isServiceActive()) return false;
 diff --git a/test/charger_profile_test.dart b/test/charger_profile_test.dart
 new file mode 100644
-index 0000000..c3a3fd3
+index 0000000..4bd4fdf
 --- /dev/null
 +++ b/test/charger_profile_test.dart
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,71 @@
 +import 'package:display_app/screens/cloud_info_screen.dart';
 +import 'package:display_app/utils/cloud_connector.dart';
 +import 'package:flutter/material.dart';
@@ -400,5 +562,32 @@ index 0000000..c3a3fd3
 +    await tester.tap(find.text('Legacy EST').last);
 +    await tester.pumpAndSettle();
 +    expect(find.text('Legacy EST'), findsOneWidget);
++    await tester.tap(find.text('Legacy EST'));
++    await tester.pumpAndSettle();
++    await tester.tap(find.text('Attestation station').last);
++    await tester.pumpAndSettle();
++    expect(find.textContaining('Production mode'), findsOneWidget);
++  });
++  testWidgets('station checks automatically and installs only on confirmation', (tester) async {
++    tester.view.physicalSize = const Size(800, 480);
++    tester.view.devicePixelRatio = 1;
++    final calls = <String?>[];
++    await tester.pumpWidget(MaterialApp(home: Scaffold(body: StationDialog(
++      profile: 'sc-main-station',
++      readState: () async => CloudConnectorState.notEnrolled,
++      update: (profile, hash) async {
++        expect(profile, 'sc-main-station');
++        calls.add(hash);
++        return {'current': '2.1.3', 'candidate': '2.1.4', 'hash': 'signed'};
++      },
++    ))));
++    await tester.pumpAndSettle();
++    expect(calls, [null]);
++    expect(find.textContaining('Scan the serial'), findsOneWidget);
++    await tester.tap(find.text('Install and reboot'));
++    await tester.pumpAndSettle();
++    expect(calls, [null, 'signed']);
++    expect(find.textContaining('Rebooting'), findsOneWidget);
++    await tester.pumpWidget(const SizedBox());
 +  });
 +}
