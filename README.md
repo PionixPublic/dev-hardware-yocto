@@ -189,3 +189,15 @@ cloud-connector est enroll --otp-code <CODE>
 The production EST certificate is stored in `/var/lib/cloud-connector/certs`. Other profiles use `/var/lib/pionix-cloud/<profile>/certs`. A device that was only
 updated by hand still reports the edition of its last cloud OTA (or none) until its first cloud
 OTA.
+
+### Session files and remote SSH
+
+In the cloud, open a completed session and choose **Logs → Request Files**.
+The stock BelayBox profiles write `eventlog.csv` under `/tmp/logs`. Request
+the file before rebooting because this directory is temporary. These profiles
+do not record Ethernet dumps. The stock uMWCharger profiles write session
+logs under `/var/everest-logs/session`, where the connector also looks for
+PacketSniffer captures when present.
+
+Remote SSH commands and interactive shells start in `/` as the unprivileged
+`cloud-connector` service user. The relay login name does not grant root access.

@@ -242,3 +242,32 @@ class Profiles(unittest.TestCase):
             with self.assertRaises(cloud.subprocess.CalledProcessError):
                 cloud.station_update(name, info['hash'])
             self.assertEqual(run.call_count, 1)
+
+    def test_log_roots_match_shipped_profiles_and_ssh_cwd(self):
+        import yaml
+        recipes = ROOT.parent / 'recipes-core'
+        for is_umw, directory, pattern in (
+            (False, 'everest/everest-belaybox', 'config-belaybox-*.yaml'),
+            (True, 'pionix-control/files/custom_configs', '[0-9]*.yaml'),
+        ):
+            marker = Path(__file__)
+            missing = cloud.RUN / 'missing'
+            with patch.object(cloud, 'UMW_CONFIGS', marker if is_umw else missing), \
+                    patch.object(cloud, 'BELAYBOX_CONFIG', missing if is_umw else marker):
+                config, _ = cloud.render('staging-software')
+            plugins = {p['id']: p['config'] for p in config['cloud_connector']['plugins']['libraries']}
+            self.assertEqual(plugins['remote-ssh']['remote_cwd'], '/')
+            settings = plugins['everest-api']['everest']
+            profiles = list((recipes / directory).glob(pattern))
+            self.assertTrue(profiles)
+            for path in profiles:
+                modules = list(yaml.safe_load(path.read_text())['active_modules'].values())
+                manager = next(m['config_module'] for m in modules if m['module'] == 'EvseManager')
+                self.assertTrue(manager['session_logging'])
+                self.assertEqual(settings['ocpp_session_log_path'], manager['session_logging_path'])
+                sniffer = next((m for m in modules if m['module'] == 'PacketSniffer'), None)
+                if sniffer:
+                    capture = sniffer['config_module']['session_logging_path'] or manager['session_logging_path']
+                    self.assertEqual(settings['packet_capture_path'], capture)
+                else:
+                    self.assertNotIn('packet_capture_path', settings)

@@ -107,7 +107,9 @@ cloud_connector:
           allowed_public_keys: null
           default_ttl_seconds: 43200
           relay_identity_key: "/var/lib/cloud-connector/remote-ssh/relay_key"
-          remote_cwd: null
+          # The relay username is not the local process user. The unprivileged
+          # connector cannot enter /home/root when it spawns a shell.
+          remote_cwd: "/"
           remote_user: "root"
           sftp_enable: true
           shell:
