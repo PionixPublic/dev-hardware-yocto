@@ -27,6 +27,10 @@ CLOUDS = {
 REVIEW = Path('/etc/charger-cloud-review')
 
 
+BELAYBOX_CONFIG = Path('/etc/everest/everest-rpi.yaml')
+UMW_CONFIGS = Path('/etc/everest/everest_configs.yaml')
+
+
 def review_hosts(name):
     if len(name) > 58 or (name != 'sc-main' and not re.fullmatch(
             r'sc-[a-z0-9][a-z0-9-]*-[a-f0-9]{6}', name)):
@@ -124,6 +128,14 @@ def render(name):
             pki['trust_tier'] = 'software-device'
             del pki['tpm_tcti']
         owner = 'pki-enrollment'
+    everest = plugins['everest-api']['config']['everest']
+    # The plugin calls the EvseManager eventlog.csv root ocpp_session_log_path.
+    # PacketSniffer follows the session's logging path on the uMWCharger only.
+    if UMW_CONFIGS.is_file():
+        everest['ocpp_session_log_path'] = '/var/everest-logs/session'
+        everest['packet_capture_path'] = '/var/everest-logs/session'
+    elif BELAYBOX_CONFIG.is_file():
+        everest['ocpp_session_log_path'] = '/tmp/logs'
     plugins[owner]['enabled'] = True
     libs.remove(plugins['est-enrollment' if mode != 'est' else 'pki-enrollment'])
     plugins['remote-ssh']['config']['relay_identity_key'] = str(state / 'remote-ssh/relay_key')

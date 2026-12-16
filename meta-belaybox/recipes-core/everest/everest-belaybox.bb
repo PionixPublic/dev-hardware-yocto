@@ -16,6 +16,10 @@ SRC_URI = "file://config-belaybox-rpi-pwm.yaml \
 PV = "0.1"
 
 do_install() {
+    # Make the session directory available before the first session and keep
+    # the shared tmp directory from being claimed by another user at boot.
+    install -d ${D}${nonarch_libdir}/tmpfiles.d
+    echo 'd /tmp/logs 0755 root root -' > ${D}${nonarch_libdir}/tmpfiles.d/everest-belaybox.conf
     install -d ${D}${systemd_system_unitdir}
     install -d ${D}${sysconfdir}/everest
     install -m 0644 ${WORKDIR}/everest-rpi.service ${D}${systemd_system_unitdir}
@@ -30,7 +34,7 @@ do_install() {
     ln -s ${sysconfdir}/everest/config-belaybox-rpi-pwm.yaml ${D}${sysconfdir}/everest/everest-rpi.yaml
 }
 
-FILES:${PN} += "${datadir}/everest/* \
+FILES:${PN} += "${nonarch_libdir}/tmpfiles.d/everest-belaybox.conf ${datadir}/everest/* \
                 ${sysconfdir}/everest/* \
                 ${systemd_system_unitdir}/everest-rpi.service \
                 "
