@@ -13,7 +13,6 @@ SRC_URI = "https://github.com/evcc-io/evcc/releases/download/${PV}/evcc_${PV}_li
            file://evcc.service \
            file://everest-evcc.service \
            file://0001-everest-evcc.patch \
-           file://0002-evcc-recovery.patch \
            "
 SRC_URI[sha256sum] = "ed6d67806f03be79c58e8956330596e2d777d38dccbd822ac8ef6c4d089ba3f4"
 
@@ -25,9 +24,11 @@ CONFFILES:${PN} += "${sysconfdir}/evcc.yaml"
 do_install() {
     install -Dm0755 ${S}/evcc ${D}${bindir}/evcc
     install -Dm0644 ${S}/applications/evcc/bridge.py ${D}${libexecdir}/everest-evcc/bridge.py
+    install -Dm0644 ${S}/applications/evcc/settle.py ${D}${libexecdir}/everest-evcc/settle.py
     install -Dm0644 ${S}/applications/evcc/evcc.yaml ${D}${sysconfdir}/evcc.yaml
     for unit in evcc everest-evcc; do
         install -Dm0644 ${UNPACKDIR}/$unit.service ${D}${systemd_system_unitdir}/$unit.service
     done
     sed -i 's|/usr/libexec/|${libexecdir}/|g' ${D}${systemd_system_unitdir}/everest-evcc.service
+    sed -i 's|/usr/libexec/|${libexecdir}/|g; s|/usr/bin/python3|${bindir}/python3|g' ${D}${sysconfdir}/evcc.yaml
 }
