@@ -1,0 +1,16 @@
+[Unit]
+Description=EVerest public MQTT API adapter for evcc
+Wants=mosquitto.service
+After=mosquitto.service
+
+[Service]
+DynamicUser=yes
+ExecStart=/usr/bin/python3 -B /usr/libexec/everest-evcc/bridge.py
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

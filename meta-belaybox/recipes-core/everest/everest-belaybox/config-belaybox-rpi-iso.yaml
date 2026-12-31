@@ -1,10 +1,4 @@
 active_modules:
-  api:
-    connections:
-      evse_manager:
-      - implementation_id: evse
-        module_id: evse_manager
-    module: API
   auth:
     module: Auth
     config_module:
@@ -73,9 +67,10 @@ active_modules:
   iso15118_charger:
     config_module:
       device: eth1
-      tls_security: allow
-    connections: {}
-    module: EvseV2G
+      tls_negotiation_strategy: ACCEPT_CLIENT_OFFER
+      supported_ISO15118_2: true
+      supported_ISO15118_20: false
+    module: Evse15118D20
     connections:
       security:
         - module_id: evse_security
@@ -147,6 +142,15 @@ active_modules:
       store:
       - module_id: persistent_store
         implementation_id: main
+  evcc_limits_api:
+    module: external_energy_limits_consumer_API
+    config_module:
+      cfg_communication_check_to_s: 0
+      cfg_heartbeat_interval_ms: 1000
+    connections:
+      energy_node:
+        - module_id: grid_connection_point
+          implementation_id: external_limits
   evse_manager_api:
     config_module:
       cfg_communication_check_to_s: 0

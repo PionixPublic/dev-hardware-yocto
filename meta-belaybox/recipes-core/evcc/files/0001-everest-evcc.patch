@@ -1,0 +1,357 @@
+From b6ee6174f025fcf7eeacab08ec7e1876f09fabb1 Mon Sep 17 00:00:00 2001
+From: Cornelius Claussen <cc@pionix.de>
+Date: Thu, 31 Dec 2026 12:02:16 +0000
+Subject: [PATCH] feat(evcc): bridge AC charging over the public EVerest MQTT
+ APIs
+
+Upstream-Status: Pending
+Signed-off-by: Cornelius Claussen <cc@pionix.de>
+---
+ applications/evcc/README.md      |  43 +++++++++
+ applications/evcc/bridge.py      | 161 +++++++++++++++++++++++++++++++
+ applications/evcc/evcc.yaml      |  47 +++++++++
+ applications/evcc/test_bridge.py |  63 ++++++++++++
+ 4 files changed, 314 insertions(+)
+ create mode 100644 applications/evcc/README.md
+ create mode 100644 applications/evcc/bridge.py
+ create mode 100644 applications/evcc/evcc.yaml
+ create mode 100644 applications/evcc/test_bridge.py
+
+diff --git a/applications/evcc/README.md b/applications/evcc/README.md
+new file mode 100644
+index 000000000..9d0c334ef
+--- /dev/null
++++ b/applications/evcc/README.md
+@@ -0,0 +1,43 @@
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<!-- Copyright Pionix GmbH and Contributors to EVerest -->
++# evcc AC charger adapter
++
++Run bridge.py with Python 3 and paho-mqtt 2.1 under a service manager with
++automatic restarts. Run evcc with the supplied evcc.yaml. Both processes use
++the same loopback broker on port 1883. Keep it private. One instance owns one
++AC charging point, with three metered phases and a 6 to 16 A operating range.
++The default mode is off. Set the site meter and PV meters in the evcc UI.
++Do not enable simultaneous writers on the same external limits interface.
++
++Configure these public API modules under active_modules in EVerest.
++
++```yaml
++evse_manager_api:
++  module: evse_manager_consumer_API
++  config_module:
++    cfg_communication_check_to_s: 0
++  connections:
++    evse_manager:
++      - module_id: evse_manager
++        implementation_id: evse
++evcc_limits_api:
++  module: external_energy_limits_consumer_API
++  config_module:
++    cfg_communication_check_to_s: 0
++    cfg_heartbeat_interval_ms: 1000
++  connections:
++    energy_node:
++      - module_id: grid_connection_point
++        implementation_id: external_limits
++```
++
++The evse_manager_consumer API supplies session_info and powermeter. Idle
++sessions are refreshed with session_info/get. The external_energy_limits_consumer
++API receives an import current schedule. Each enabled schedule falls back to
++0 A after 30 seconds unless refreshed. Loss of meter updates, session state,
++limits API heartbeat or evcc/updated stops renewal. A manager restart resets
++the EnergyNode to its configured fuse limit until the first schedule arrives.
++The adapter is a load controller. Hardware safety limits and authorization
++remain the responsibility of the EVSE. Set the site limits accordingly.
++
++Run tests from this directory with python3 -m unittest.
+diff --git a/applications/evcc/bridge.py b/applications/evcc/bridge.py
+new file mode 100644
+index 000000000..898cc17b4
+--- /dev/null
++++ b/applications/evcc/bridge.py
+@@ -0,0 +1,161 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: Apache-2.0
++# Copyright Pionix GmbH and Contributors to EVerest
++"""Single AC charger for evcc using the public EVerest MQTT API v1."""
++
++import json
++import logging
++import math
++import signal
++import time
++from datetime import datetime, timedelta, timezone
++
++import paho.mqtt.client as mqtt
++
++EVSE = "everest_api/1/evse_manager_consumer/evse_manager_api/"
++LIMITS = "everest_api/1/external_energy_limits_consumer/evcc_limits_api/"
++SESSION = EVSE + "e2m/session_info"
++REPLY = SESSION + "/evcc"
++METER = EVSE + "e2m/powermeter"
++HEARTBEAT = LIMITS + "e2m/heartbeat"
++SET_LIMIT = LIMITS + "m2e/set_external_limits"
++ROOT = "evcc_bridge/"
++ENABLE = ROOT + "set/enable"
++CURRENT = ROOT + "set/current"
++ALIVE = "evcc/updated"
++STATUS = {
++    "Unplugged": "A", "Preparing": "B", "AuthRequired": "B",
++    "ChargingPausedEV": "B", "ChargingPausedEVSE": "B", "Charging": "C",
++    "Finished": "B", "FinishedEV": "B", "FinishedEVSE": "B",
++}
++
++
++def schedule(amps, now):
++    def entry(at, value):
++        return {
++            "timestamp": at.isoformat(timespec="seconds").replace("+00:00", "Z"),
++            "limits_to_root": {},
++            "limits_to_leaves": {"ac_max_current_A": {"value": value, "source": "evcc"}},
++        }
++
++    imports = [entry(now, amps)]
++    if amps:
++        imports.append(entry(now + timedelta(seconds=30), 0))
++    return {"schedule_import": imports, "schedule_export": [], "schedule_setpoints": []}
++
++
++def number(value):
++    if type(value) not in (int, float) or not math.isfinite(value):
++        raise ValueError("expected finite number")
++    return value
++
++
++class Bridge:
++    def __init__(self, client):
++        self.client = client
++        self.enabled = False
++        self.current = 6
++        self.status = "F"
++        self.last_meter = self.last_session = self.last_api = self.last_evcc = -math.inf
++        self.last_request = self.last_limit = -math.inf
++        self.sent = None
++
++    def receive(self, topic, data, now):
++        if topic == ALIVE:
++            if abs(time.time() - number(data)) < 35:
++                self.last_evcc = now
++        elif topic == HEARTBEAT:
++            number(data)
++            self.last_api = now
++        elif topic == ENABLE:
++            if type(data) is not bool:
++                raise ValueError("expected boolean")
++            self.enabled = data and self.current >= 6
++        elif topic == CURRENT:
++            if not 6 <= number(data) <= 16:
++                raise ValueError("current outside 6..16 A")
++            self.current = data
++        elif topic in (SESSION, REPLY) and data is not None:
++            self.status = STATUS.get(data["state"], "F")
++            if self.status == "A":
++                self.enabled = False
++            self.last_session = now
++        elif topic == METER:
++            power = number(data["power_W"]["total"])
++            energy = number(data["energy_Wh_import"]["total"])
++            self.client.publish(ROOT + "power", str(power))
++            self.client.publish(ROOT + "energy", str(energy / 1000))
++            for phase in ("L1", "L2", "L3"):
++                self.client.publish(ROOT + phase, str(number(data["current_A"][phase])))
++            self.last_meter = now
++
++    def limit(self, amps, now):
++        if amps != self.sent or now - self.last_limit >= 5:
++            self.client.publish(SET_LIMIT, json.dumps(schedule(amps, datetime.now(timezone.utc))))
++            self.sent, self.last_limit = amps, now
++
++    def tick(self, now):
++        # Idle EVSEs publish session_info only on a change. Request the latched value.
++        if now - self.last_session >= 4 and now - self.last_request >= 3:
++            self.client.publish(EVSE + "m2e/session_info/get", json.dumps({"headers": {"replyTo": REPLY}}))
++            self.last_request = now
++        healthy = (now - self.last_meter < 10 and now - self.last_session < 12
++                   and now - self.last_api < 10 and self.status != "F")
++        if not healthy or now - self.last_evcc >= 35:
++            self.enabled = False
++        self.limit(self.current if self.enabled and self.status in ("B", "C") else 0, now)
++        self.client.publish(ROOT + "status", self.status if healthy else "F")
++        self.client.publish(ROOT + "enabled", json.dumps(self.enabled))
++
++
++def main():
++    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
++    bridge = Bridge(client)
++
++    def connected(client, userdata, flags, reason, properties):
++        if reason.is_failure:
++            raise ConnectionError(str(reason))
++        client.subscribe([(t, 0) for t in (SESSION, REPLY, METER, HEARTBEAT, ENABLE, CURRENT, ALIVE)])
++        bridge.tick(time.monotonic())
++
++    def message(client, userdata, msg):
++        if msg.retain:
++            return
++        try:
++            bridge.receive(msg.topic, json.loads(msg.payload), time.monotonic())
++        except (ValueError, KeyError, TypeError, OverflowError) as error:
++            logging.warning("Rejected %s: %s", msg.topic, error)
++            bridge.enabled = False
++            if msg.topic == CURRENT:
++                bridge.current = 0
++        if msg.topic in (ENABLE, CURRENT):
++            bridge.tick(time.monotonic())
++
++    client.on_connect = connected
++    client.on_message = message
++    client.connect("127.0.0.1", 1883, keepalive=15)
++    running = True
++
++    def stop(*_):
++        nonlocal running
++        running = False
++
++    signal.signal(signal.SIGTERM, stop)
++    signal.signal(signal.SIGINT, stop)
++    next_tick = 0
++    try:
++        while running:
++            if client.loop(timeout=0.5) != mqtt.MQTT_ERR_SUCCESS:
++                raise ConnectionError("MQTT disconnected")
++            now = time.monotonic()
++            if client.is_connected() and now >= next_tick:
++                bridge.tick(now)
++                next_tick = now + 1
++    finally:
++        if client.is_connected():
++            bridge.limit(0, time.monotonic())
++            client.disconnect()
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/applications/evcc/evcc.yaml b/applications/evcc/evcc.yaml
+new file mode 100644
+index 000000000..647530e5a
+--- /dev/null
++++ b/applications/evcc/evcc.yaml
+@@ -0,0 +1,47 @@
++# SPDX-License-Identifier: Apache-2.0
++# Copyright Pionix GmbH and Contributors to EVerest
++interval: 10s
++mqtt:
++  broker: 127.0.0.1:1883
++  topic: evcc
++
++chargers:
++  - name: everest
++    type: custom
++    status:
++      source: mqtt
++      topic: evcc_bridge/status
++      timeout: 10s
++    enabled:
++      source: mqtt
++      topic: evcc_bridge/enabled
++      timeout: 10s
++    enable:
++      source: mqtt
++      topic: evcc_bridge/set/enable
++    maxcurrent:
++      source: mqtt
++      topic: evcc_bridge/set/current
++    power:
++      source: mqtt
++      topic: evcc_bridge/power
++      timeout: 10s
++    energy:
++      source: mqtt
++      topic: evcc_bridge/energy
++      timeout: 10s
++    currents:
++      - source: mqtt
++        topic: evcc_bridge/L1
++        timeout: 10s
++      - source: mqtt
++        topic: evcc_bridge/L2
++        timeout: 10s
++      - source: mqtt
++        topic: evcc_bridge/L3
++        timeout: 10s
++
++loadpoints:
++  - title: EVerest
++    charger: everest
++    mode: 'off'
+diff --git a/applications/evcc/test_bridge.py b/applications/evcc/test_bridge.py
+new file mode 100644
+index 000000000..a081571c0
+--- /dev/null
++++ b/applications/evcc/test_bridge.py
+@@ -0,0 +1,63 @@
++# SPDX-License-Identifier: Apache-2.0
++# Copyright Pionix GmbH and Contributors to EVerest
++import json
++import unittest
++from datetime import datetime
++from unittest.mock import Mock, patch
++
++import bridge as b
++
++
++class ChargerTest(unittest.TestCase):
++    def setUp(self):
++        self.out = {}
++        self.charger = b.Bridge(Mock(publish=self.out.__setitem__))
++        self.receive = self.charger.receive
++        self.receive(b.HEARTBEAT, 1, 0)
++        self.receive(b.SESSION, {"state": "ChargingPausedEVSE"}, 0)
++        self.receive(b.METER, {"power_W": {"total": 5400}, "energy_Wh_import": {"total": 2150},
++                               "current_A": {"L1": 8, "L2": 7, "L3": 8}}, 0)
++        with patch("time.time", return_value=100):
++            self.receive(b.ALIVE, 100, 0)
++        self.receive(b.CURRENT, 8, 0)
++        self.receive(b.ENABLE, True, 0)
++        self.charger.tick(0)
++
++    def limits(self):
++        entries = json.loads(self.out[b.SET_LIMIT])["schedule_import"]
++        return [e["limits_to_leaves"]["ac_max_current_A"]["value"] for e in entries]
++
++    def test_limit_with_expiry(self):
++        self.assertEqual(self.limits(), [8, 0])
++        entries = json.loads(self.out[b.SET_LIMIT])["schedule_import"]
++        start, stop = [datetime.fromisoformat(e["timestamp"].replace("Z", "+00:00")) for e in entries]
++        self.assertEqual((stop - start).total_seconds(), 30)
++        self.receive(b.ENABLE, False, 1)
++        self.charger.tick(1)
++        self.assertEqual(self.limits(), [0])
++
++    def test_meter_and_session(self):
++        self.assertEqual(self.out[b.ROOT + "power"], "5400")
++        self.assertEqual(self.out[b.ROOT + "energy"], "2.15")
++        self.assertEqual(self.out[b.ROOT + "L2"], "7")
++        for state, status in (("ChargingPausedEV", "B"), ("Charging", "C"), ("Unplugged", "A")):
++            self.receive(b.SESSION, {"state": state}, 1)
++            self.charger.tick(1)
++            self.assertEqual(self.out[b.ROOT + "status"], status)
++        self.assertEqual(self.limits(), [0])
++
++    def test_stale_data(self):
++        self.charger.tick(13)
++        self.assertEqual(self.limits(), [0])
++        self.assertEqual(self.out[b.ROOT + "status"], "F")
++        self.assertIn(b.EVSE + "m2e/session_info/get", self.out)
++
++    def test_evcc_timeout(self):
++        self.charger.last_evcc = -40
++        self.charger.tick(1)
++        self.assertEqual(self.limits(), [0])
++
++    def test_bad_commands(self):
++        for topic, value in ((b.CURRENT, 5), (b.CURRENT, 17), (b.CURRENT, float("nan")), (b.ENABLE, "true")):
++            with self.assertRaises(ValueError):
++                self.receive(topic, value, 1)

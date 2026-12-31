@@ -185,3 +185,34 @@ cloud-connector est enroll --otp-code <CODE>
 The device certificate is stored in `/var/lib/cloud-connector/certs`. A device that was only
 updated by hand still reports the edition of its last cloud OTA (or none) until its first cloud
 OTA.
+
+## evcc on BelayBox
+
+The BelayBox image starts evcc with one EVerest AC charger and loadpoint in
+off mode. Open http://belaybox.local:7070 or use the device IP on port 7070.
+Set the administrator password on a trusted network. Check the phase count
+and current range in the UI before enabling charging. The adapter accepts
+6 to 16 A per phase. Keep the installation limits in EVerest.
+
+Add the site grid meter, solar inverters and battery in the UI. For two
+Sungrow SH series inverters, add each as a PV source and use the meter at
+the grid connection only once. The image contains no site addresses.
+The evcc database is stored at /var/lib/evcc/evcc.db on the persistent
+overlay. The charger definition is in /etc/evcc.yaml.
+
+The two services use the local Mosquitto listener. Check them with
+`journalctl -b -u evcc -u everest-evcc -u everest`. The bridge reads
+session_info and powermeter from evse_manager_consumer_API and sends
+set_external_limits to external_energy_limits_consumer_API on the grid
+EnergyNode. Do not configure another writer on that interface. After an
+update, check for old configs in the /etc overlay that may hide the new
+evcc_limits_api or reference removed modules. An EVerest restart restores
+the local fuse limit until the first external schedule arrives.
+
+The evcc recipe pins the upstream ARM binary and carries the EVerest
+feature/evcc-mqtt commits as git-format patches against the release
+unpack directory. They add only applications/evcc and can be reapplied
+without access to a private Git remote. To update the adapter, export the
+commits touching applications/evcc from the EVerest branch with
+`git format-patch`, refresh the patch list in the recipe and run
+`python3 -m unittest` in applications/evcc with paho-mqtt 2.1 installed.

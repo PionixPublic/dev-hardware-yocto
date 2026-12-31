@@ -1,0 +1,98 @@
+From 15b431dde1a0a9daaf2dd7508b03eacf33020e25 Mon Sep 17 00:00:00 2001
+From: Cornelius Claussen <cc@pionix.de>
+Date: Thu, 31 Dec 2026 12:05:24 +0000
+Subject: [PATCH] fix(evcc): report unavailable telemetry and reset limits on
+ recovery
+
+Upstream-Status: Pending
+Signed-off-by: Cornelius Claussen <cc@pionix.de>
+---
+ applications/evcc/bridge.py      | 17 +++++++++++------
+ applications/evcc/test_bridge.py |  7 ++++++-
+ 2 files changed, 17 insertions(+), 7 deletions(-)
+
+diff --git a/applications/evcc/bridge.py b/applications/evcc/bridge.py
+index 898cc17b4..f0f467340 100644
+--- a/applications/evcc/bridge.py
++++ b/applications/evcc/bridge.py
+@@ -55,7 +55,7 @@ class Bridge:
+         self.client = client
+         self.enabled = False
+         self.current = 6
+-        self.status = "F"
++        self.status = None
+         self.last_meter = self.last_session = self.last_api = self.last_evcc = -math.inf
+         self.last_request = self.last_limit = -math.inf
+         self.sent = None
+@@ -66,6 +66,10 @@ class Bridge:
+                 self.last_evcc = now
+         elif topic == HEARTBEAT:
+             number(data)
++            if now - self.last_api >= 10:
++                self.enabled = False
++                self.sent = None
++                self.limit(0, now)
+             self.last_api = now
+         elif topic == ENABLE:
+             if type(data) is not bool:
+@@ -76,17 +80,18 @@ class Bridge:
+                 raise ValueError("current outside 6..16 A")
+             self.current = data
+         elif topic in (SESSION, REPLY) and data is not None:
+-            self.status = STATUS.get(data["state"], "F")
++            self.status = STATUS.get(data["state"])
+             if self.status == "A":
+                 self.enabled = False
+             self.last_session = now
+         elif topic == METER:
+             power = number(data["power_W"]["total"])
+             energy = number(data["energy_Wh_import"]["total"])
++            currents = {phase: number(data["current_A"][phase]) for phase in ("L1", "L2", "L3")}
+             self.client.publish(ROOT + "power", str(power))
+             self.client.publish(ROOT + "energy", str(energy / 1000))
+-            for phase in ("L1", "L2", "L3"):
+-                self.client.publish(ROOT + phase, str(number(data["current_A"][phase])))
++            for phase, amps in currents.items():
++                self.client.publish(ROOT + phase, str(amps))
+             self.last_meter = now
+ 
+     def limit(self, amps, now):
+@@ -100,11 +105,11 @@ class Bridge:
+             self.client.publish(EVSE + "m2e/session_info/get", json.dumps({"headers": {"replyTo": REPLY}}))
+             self.last_request = now
+         healthy = (now - self.last_meter < 10 and now - self.last_session < 12
+-                   and now - self.last_api < 10 and self.status != "F")
++                   and now - self.last_api < 10 and self.status is not None)
+         if not healthy or now - self.last_evcc >= 35:
+             self.enabled = False
+         self.limit(self.current if self.enabled and self.status in ("B", "C") else 0, now)
+-        self.client.publish(ROOT + "status", self.status if healthy else "F")
++        self.client.publish(ROOT + "status", self.status if healthy else "ErrNotAvailable")
+         self.client.publish(ROOT + "enabled", json.dumps(self.enabled))
+ 
+ 
+diff --git a/applications/evcc/test_bridge.py b/applications/evcc/test_bridge.py
+index a081571c0..402c33dca 100644
+--- a/applications/evcc/test_bridge.py
++++ b/applications/evcc/test_bridge.py
+@@ -49,7 +49,7 @@ class ChargerTest(unittest.TestCase):
+     def test_stale_data(self):
+         self.charger.tick(13)
+         self.assertEqual(self.limits(), [0])
+-        self.assertEqual(self.out[b.ROOT + "status"], "F")
++        self.assertEqual(self.out[b.ROOT + "status"], "ErrNotAvailable")
+         self.assertIn(b.EVSE + "m2e/session_info/get", self.out)
+ 
+     def test_evcc_timeout(self):
+@@ -57,6 +57,11 @@ class ChargerTest(unittest.TestCase):
+         self.charger.tick(1)
+         self.assertEqual(self.limits(), [0])
+ 
++    def test_recovering_limits_api_starts_at_zero(self):
++        self.receive(b.HEARTBEAT, 1, 15)
++        self.assertEqual(self.limits(), [0])
++        self.assertFalse(self.charger.enabled)
++
+     def test_bad_commands(self):
+         for topic, value in ((b.CURRENT, 5), (b.CURRENT, 17), (b.CURRENT, float("nan")), (b.ENABLE, "true")):
+             with self.assertRaises(ValueError):

@@ -1,10 +1,4 @@
 active_modules:
-  api:
-    connections:
-      evse_manager:
-      - implementation_id: evse
-        module_id: evse_manager
-    module: API
   auth:
     module: Auth
     config_module:
@@ -51,8 +45,6 @@ active_modules:
       ac_with_soc: false
       charge_mode: AC
       dbg_hlc_auth_after_tstep: false
-      payment_enable_contract: true
-      payment_enable_eim: true
       ev_receipt_required: false
       has_ventilation: true
 # Allow PnC
@@ -94,10 +86,10 @@ active_modules:
   iso15118_charger:
     config_module:
       device: eth1
-      tls_security: allow
-      verify_contract_cert_chain: true
-    connections: {}
-    module: EvseV2G
+      tls_negotiation_strategy: ACCEPT_CLIENT_OFFER
+      supported_ISO15118_2: true
+      supported_ISO15118_20: false
+    module: Evse15118D20
     connections:
       security:
         - module_id: evse_security
@@ -168,10 +160,12 @@ active_modules:
       - module_id: persistent_store
         implementation_id: main
   ocpp:
-    module: OCPP
+    module: OCPPmulti
     config_module:
       ChargePointConfigPath: /etc/everest/ocpp16-pnc-config.json
-      PublishChargingScheduleIntervalS: 0
+      Mode: Only1.6
+      EnableLegacyConfigMigration: true
+      CompositeScheduleIntervalS: 0
     connections:
       evse_manager:
         - module_id: evse_manager
@@ -194,6 +188,15 @@ active_modules:
       secc_leaf_key_directory: /etc/everest/certs/client/cso
       secc_leaf_cert_directory: /etc/everest/certs/client/cso
       v2g_ca_bundle: /etc/everest/certs/ca/v2g/V2G_ROOT_CA.pem
+  evcc_limits_api:
+    module: external_energy_limits_consumer_API
+    config_module:
+      cfg_communication_check_to_s: 0
+      cfg_heartbeat_interval_ms: 1000
+    connections:
+      energy_node:
+        - module_id: grid_connection_point
+          implementation_id: external_limits
   evse_manager_api:
     config_module:
       cfg_communication_check_to_s: 0
