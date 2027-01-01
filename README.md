@@ -185,3 +185,80 @@ cloud-connector est enroll --otp-code <CODE>
 The device certificate is stored in `/var/lib/cloud-connector/certs`. A device that was only
 updated by hand still reports the edition of its last cloud OTA (or none) until its first cloud
 OTA.
+
+## evcc on BelayBox
+
+The BelayBox image starts evcc with one EVerest AC charger and loadpoint in
+off mode. Open http://belaybox.local:7070 or use the device IP on port 7070.
+Set the administrator password on a trusted network. Check the phase count
+and current range in the UI before enabling charging. The adapter accepts
+6 to 16 A per phase, including fractional amperes. Keep the installation limits in EVerest.
+
+Add the site grid meter, solar inverters and battery in the UI. For two
+Sungrow SH series inverters, add each as a PV source and use the meter at
+the grid connection only once. The image contains no site addresses.
+The evcc database is stored at /var/lib/evcc/evcc.db on the persistent
+overlay. The charger definition is in /etc/evcc.yaml.
+
+The two services use the local Mosquitto listener. Check them with
+`journalctl -b -u evcc -u everest-evcc -u everest-rpi -u everest`. The bridge reads
+session_info and powermeter from evse_manager_consumer_API and sends
+set_external_limits to external_energy_limits_consumer_API on the grid
+EnergyNode. Do not configure another writer on that interface. After an
+update, check for old configs in the /etc overlay that may hide the new
+evcc_limits_api or reference removed modules. An EVerest restart restores
+the local fuse limit until the first external schedule arrives.
+
+After each charger command, evcc runs `settle.py` to check local MQTT
+feedback. For a lower current or a stop, it waits for the enforced limit
+and fresh measurements on all three phases. If the command is still
+unconfirmed after 8.5 seconds, check the feedback in the evcc log.
+
+Inspect session state, phase voltages, requested and enforced current,
+and adapter health on the device with the installed MQTT client library.
+
+```sh
+python3 - <<'END'
+import paho.mqtt.client as mqtt
+
+client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+client.on_message = lambda c, u, msg: print(msg.topic, msg.payload.decode())
+client.connect("127.0.0.1", 1883)
+client.subscribe("evcc_bridge/#")
+client.loop_forever()
+END
+```
+
+The adapter uses the public EVerest APIs. The optional `evse_bsp`
+connection supplies phase count and cable information.
+
+The evcc recipe pins the upstream ARM binary and carries the EVerest
+feature/evcc-mqtt commit as a git-format patch against the release
+unpack directory. It adds only applications/evcc and can be reapplied
+without access to a private Git remote. To update the adapter, export the
+commit touching applications/evcc from the EVerest branch with
+`git format-patch`, refresh the patch list in the recipe and run
+`python3 -m unittest` in applications/evcc with paho-mqtt 2.1 installed.
+
+### Local optimizer
+
+The 32-bit Raspberry Pi 4 image runs the upstream evcc scheduling model
+with the COIN-OR CBC solver on the device. `evcc-optimizer.service` only
+listens on `127.0.0.1:7050`. The evcc service sets `OPTIMIZER_URI` to
+this address. The local service implements schedule calculation and a
+health check. Cloud explanations and feedback are unavailable.
+
+Enable Experimental and Optimizer in evcc's configuration to get a plan.
+Automatic control is a per-site choice. Full control replaces the saved
+battery price threshold and manages eligible EV charging. The optimizer
+needs one reading for each quarter-hour of the day in the household
+history. It uses the grid import tariff for the forecast horizon. A merged
+tariff can extend supplier prices with estimates, including local fees.
+
+Check `curl http://127.0.0.1:7050/health` and
+`journalctl -b -u evcc-optimizer -u evcc`. The solver log reports schedule
+length and time. To test the API independently, post the `request` object
+from an upstream optimizer test case as JSON to
+`http://127.0.0.1:7050/optimize/charge-schedule`. This calculates a plan
+without controlling devices. The PuLP wheel is specific to ARMv7 hard
+float and Python 3.14. Recheck it when upgrading Python or the machine.

@@ -1,0 +1,19 @@
+[Unit]
+Description=evcc smart charging
+Wants=mosquitto.service everest-evcc.service evcc-optimizer.service
+After=mosquitto.service everest-evcc.service evcc-optimizer.service
+
+[Service]
+Environment=OPTIMIZER_URI=http://127.0.0.1:7050
+DynamicUser=yes
+StateDirectory=evcc
+WorkingDirectory=/var/lib/evcc
+ExecStart=/usr/bin/evcc --config /etc/evcc.yaml --database /var/lib/evcc/evcc.db
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target
