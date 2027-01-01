@@ -6,6 +6,7 @@ CORE_IMAGE_EXTRA_INSTALL += "\
         ${DISPLAY_PACKAGES} \
         everest-belaybox \
         evcc \
+        evcc-optimizer \
         everest-core-yeti-fwupdate \
         motd-belaybox \
 "

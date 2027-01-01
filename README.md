@@ -239,3 +239,26 @@ without access to a private Git remote. To update the adapter, export the
 commit touching applications/evcc from the EVerest branch with
 `git format-patch`, refresh the patch list in the recipe and run
 `python3 -m unittest` in applications/evcc with paho-mqtt 2.1 installed.
+
+### Local optimizer
+
+The 32-bit Raspberry Pi 4 image runs the upstream evcc scheduling model
+with the COIN-OR CBC solver on the device. `evcc-optimizer.service` only
+listens on `127.0.0.1:7050`. The evcc service sets `OPTIMIZER_URI` to
+this address. The local service implements schedule calculation and a
+health check. Cloud explanations and feedback are unavailable.
+
+Enable Experimental and Optimizer in evcc's configuration to get a plan.
+Automatic control is a per-site choice. Full control replaces the saved
+battery price threshold and manages eligible EV charging. The optimizer
+needs one reading for each quarter-hour of the day in the household
+history. It uses the grid import tariff for the forecast horizon. A merged
+tariff can extend supplier prices with estimates, including local fees.
+
+Check `curl http://127.0.0.1:7050/health` and
+`journalctl -b -u evcc-optimizer -u evcc`. The solver log reports schedule
+length and time. To test the API independently, post the `request` object
+from an upstream optimizer test case as JSON to
+`http://127.0.0.1:7050/optimize/charge-schedule`. This calculates a plan
+without controlling devices. The PuLP wheel is specific to ARMv7 hard
+float and Python 3.14. Recheck it when upgrading Python or the machine.

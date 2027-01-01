@@ -1,0 +1,24 @@
+[Unit]
+Description=Local evcc charging optimizer
+Before=evcc.service
+
+[Service]
+Type=simple
+DynamicUser=yes
+ExecStart=/usr/bin/python3 -Bs /usr/libexec/evcc-optimizer/server.py
+Restart=on-failure
+RestartSec=10
+Nice=10
+MemoryMax=512M
+TasksMax=24
+PrivateTmp=yes
+WorkingDirectory=/tmp
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target
